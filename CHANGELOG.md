@@ -1,5 +1,7 @@
 # Changelog
 
+English · [Tiếng Việt](CHANGELOG.vi.md)
+
 ## 0.2.0rc1
 
 - Pass an explicit preset path or put NAME.json in the current directory. Short names previously searched examples subdirectories. Existing presets and llama manifests without a schema field are read as v1.

@@ -1,5 +1,7 @@
 # Integrating an installed KGL wheel
 
+English · [Tiếng Việt](vi/INTEGRATION.md)
+
 Install the candidate in a fresh Linux environment and run from outside the checkout.
 
 ```sh

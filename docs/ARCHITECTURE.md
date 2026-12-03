@@ -1,4 +1,6 @@
-# Kiến trúc
+# Architecture
+
+English · [Tiếng Việt](vi/ARCHITECTURE.md)
 
 ```
 Agent / app / browser / terminal
@@ -24,68 +26,68 @@ Agent / app / browser / terminal
                                                                                       └─ llama.cpp (loopback)
 ```
 
-## Module
+## Modules
 
-| Module | Vai trò |
+| Module | Responsibility |
 |---|---|
-| [`cli/`](../src/kgl/cli) | Parser, mã thoát và các nhóm lệnh session, exec, file, serve, model, infer, doctor, forward |
-| [`core/`](../src/kgl/core) | Cấu hình môi trường, lỗi và lưu session 0600 |
-| [`transport/`](../src/kgl/transport) | WebSocket, REST Jupyter, kernel channel, deadline và retry |
-| [`remote/`](../src/kgl/remote) | Nạp snippet Python bằng `importlib.resources`, render tham số và đọc marker theo nonce |
-| [`client/`](../src/kgl/client) | Truyền file, vòng đời gateway, inference, chuẩn bị model và doctor |
-| [`proxy/`](../src/kgl/proxy) | HTTP local, kiểm tra Host/Origin/Bearer và demo cùng origin |
-| [`protocol.py`](../src/kgl/protocol.py) | Header nội bộ, health và kiểm tra request dùng chung |
-| [`vm/`](../src/kgl/vm) | Gateway, trạng thái generation, adapter backend và công cụ chuẩn bị llama.cpp trên VM |
-| [`backends.py`](../src/kgl/backends.py) | Backend và hợp đồng tùy chọn khởi động dùng chung |
+| [`cli/`](../src/kgl/cli) | Argument parsing, exit codes, and the session, exec, file, serve, model, infer, doctor, and forward commands |
+| [`core/`](../src/kgl/core) | Environment settings, errors, and session files with mode 0600 |
+| [`transport/`](../src/kgl/transport) | Jupyter REST, WebSocket channels, deadlines, and retries |
+| [`remote/`](../src/kgl/remote) | Load Python snippets with importlib.resources, render arguments, and read nonce-scoped markers |
+| [`client/`](../src/kgl/client) | File transfers, gateway lifecycle, inference, model preparation, and doctor |
+| [`proxy/`](../src/kgl/proxy) | Local HTTP, Host/Origin/Bearer checks, and same-origin demo assets |
+| [`protocol.py`](../src/kgl/protocol.py) | Shared request validation, internal headers, and health responses |
+| [`vm/`](../src/kgl/vm) | Gateway, generation state, backends, and llama.cpp preparation on the VM |
+| [`backends.py`](../src/kgl/backends.py) | Backend definitions and shared start options |
 
-Bề mặt công khai trong [`kgl/__init__.py`](../src/kgl/__init__.py) gồm `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat`, `KglError`, `ServeError`, `StartRequest`, `StartResult`, `StopResult`, `start_worker`, `worker_health`, `stop_worker` và `read_preset`. Extra tùy chọn [`kgl.desktop`](../src/kgl/desktop/__init__.py) xuất `KaggleSessions`, `Launcher`, `Record`, `LaunchError` và `parse_notebook`.
+The public Python API is listed in [kgl.__all__](../src/kgl/__init__.py). Optional [kgl.desktop](../src/kgl/desktop/__init__.py) provides the Kaggle SDK adapter and launcher primitives. [Integration guide](INTEGRATION.md)
 
-- **Vòng đời worker & phục hồi:** `start_worker(..., on_start=...)` lưu `session.serve` theo `revision` và gọi `on_start(session, StartResult)` ngay sau khi VM trả `instance` (trước khi chờ ready). Nếu lỗi xảy ra ở `progress`, `on_start`, chờ ready hoặc lần `save` sau ready, KGL chỉ dừng worker mới do lượt gọi đó tạo (giữ nguyên worker tái dùng); nếu cleanup chưa xác nhận được, exception giữ `recovery_instance` và `cleanup_error`. `stop_worker(..., instance=...)` yêu cầu `instance` tường minh, kiểm `protocol == 2` trước khi gửi signal, và trả `StopResult(status="stopped"|"absent"|"unconfirmed")`; khi `unconfirmed` hoặc lỗi, `session.serve` được giữ nguyên để đối soát. Đường CLI `kgl serve stop` vẫn hỗ trợ tương thích khi `session.serve` cũ thiếu `instance`.
+`start_worker(..., on_start=...)` saves `session.serve` using the session revision and calls `on_start(session, StartResult)` after the VM returns the instance, before waiting for readiness. If progress, the callback, readiness, or the final save fails, KGL attempts to stop the worker created by that call. When cleanup is unconfirmed, the exception carries `recovery_instance` and `cleanup_error`. `stop_worker(..., instance=...)` checks the instance and protocol before signaling. It returns `stopped`, `absent`, or `unconfirmed`. An unconfirmed stop keeps the session record available for reconciliation. CLI `kgl serve stop` supports old records without an instance ID.
 
-## Luồng inference
+## Inference path
 
-1. `kgl serve start`: dùng lại worker khớp cấu hình hoặc kiểm SHA-256 của gateway, upload nếu cần → `subprocess.Popen(..., start_new_session=True)` trên VM → ghi instance `starting` vào phiên local → poll `/health` qua kernel (`loading` → `ready`). Tiến trình llama.cpp nằm cùng process group với gateway.
-2. `kgl infer` hoặc proxy nhận request → đóng gói JSON base64 → `execute_request` chạy snippet `INFER` trên VM → snippet gọi route nội bộ trên loopback với ID request và ID instance đã lưu → JSON hoặc SSE đi về máy local qua marker stdout. `POST /handle` chuyển JSON tới hàm handle của module Python trên VM.
-3. Không có cổng nào mở ra internet.
+1. `kgl serve start` reuses a matching running worker or verifies the gateway SHA-256 and uploads it if needed. When starting a worker, KGL creates its process group on the VM, records the instance as `starting` locally, and polls `/health` until ready. The llama.cpp child shares the gateway process group.
+2. The local CLI or proxy encodes the request as base64 JSON and sends the inference snippet over Jupyter. The snippet calls the VM loopback route with request and instance IDs and relays JSON or SSE through stdout markers. `POST /handle` sends JSON to the custom Python handler.
+3. The VM gateway listens on loopback. The local proxy also defaults to loopback.
 
-## Chính sách retry / mất kết nối
+## Retry and disconnects
 
-- Channel rảnh từ 20 giây được mở lại trước khi gửi. Khi đang chờ request, ping dùng nonce để theo dõi pong và có kiểm tra REST khi mất pong. Lỗi kết nối chắc chắn xảy ra trước khi gửi được thử lại một lần nếu còn thời gian. Lỗi trong lúc ghi có thể đã tới kernel; với exec hoặc inference, caller nhận lỗi kết quả thực thi chưa xác định. Thời gian chờ lock được tính trong deadline.
-- SSE chỉ phát `[DONE]` sau khi server trên VM báo hoàn tất. Với lỗi upstream sau khi stream đã mở, proxy phát event lỗi khi client còn nhận dữ liệu được. Request mới sẽ mở lại channel sau khi WS đứt.
-- `/health` của proxy local kiểm tra liveness. `/ready` kiểm tra kernel qua REST, execute qua WS, remote health và cấu hình phiên. Với Transformers, tiêu chí GPU là device CUDA. Mỗi instance mới có định danh riêng gắn với PID, thời điểm tạo tiến trình và tham số khởi động.
-- Timeout: đóng channel (trạng thái stream không xác định), lần gọi sau mở channel mới.
-- Worker Python chạy hàm `handle` đồng bộ. Nếu client ngắt hoặc hết thời gian chờ, worker chỉ xác nhận đã nhả lượt sau khi lời gọi đó kết thúc.
-- Kernel biến mất → `KernelGone` → `kgl connect` lại.
-- Ctrl-C trong `kgl exec` dừng lượt chờ. Cờ `--interrupt-kernel` cho phép gửi interrupt tới kernel dùng chung. Với inference, kernel phụ được cấu hình có thể chuyển tín hiệu hủy tới worker và kiểm tra worker đã nhả lượt.
+- A channel idle for at least 20 seconds is reopened before sending. While waiting, KGL tracks pong responses and checks REST when a pong is missed. A failure known to precede delivery can be retried once within the deadline. A failed write may already have reached the kernel. Exec and inference report an unknown outcome in that case. Time spent waiting for the channel lock counts toward the deadline.
+- SSE sends `[DONE]` after the VM reports completion. If upstream fails after streaming begins, the proxy sends an error event when the client can still receive it. The next request can reopen a closed channel.
+- Proxy `/health` checks liveness. `/ready` checks the kernel, the remote worker and the saved session. Each worker instance has its own ID tied to process identity and startup parameters. A CUDA device indicates GPU readiness for Transformers.
+- A timeout closes the channel. The next operation opens a fresh channel.
+- Custom Python handlers run synchronously. A disconnect or timeout frees the worker after the handler returns.
+- Reconnect with `kgl connect` if the kernel disappears and KGL reports `KernelGone`.
+- Ctrl-C in `kgl exec` stops waiting. Add `--interrupt-kernel` to request interruption of the shared kernel. During inference, a configured secondary kernel can send cancellation to the worker and check whether the worker is free.
 
-## Mã thoát
+## Exit codes
 
-0 OK · 1 lỗi chung · 2 sai cú pháp · 3 kết nối/phiên/timeout/chưa `connect` · 4 thực thi remote lỗi hoặc bị bỏ qua · `exec --shell` trả mã của lệnh hoặc 128 cộng số hiệu signal.
+`0` success · `1` general error · `2` usage error · `3` connection, session or transport timeout · `4` remote execution error. `exec --shell` returns the remote command’s status or 128 plus the signal number.
 
-## Biến môi trường
+## Environment variables
 
-| Biến | Công dụng |
+| Variable | Purpose |
 |---|---|
-| `KGL_HOME` | Thư mục trạng thái phiên trên máy local, mặc định `~/.config/kgl` |
-| `KGL_WORKDIR` | Thư mục gốc trên VM cho đường dẫn tương đối, mặc định `/kaggle/working` |
-| `KGL_PROXY_URL` | URL Jupyter cho `kgl connect`. Script cũng có thể truyền qua stdin bằng `--proxy-url -` |
-| `KGL_PROXY_KEY` | Khóa bearer của proxy HTTP local. Bind ngoài loopback cần khóa |
-| `KGL_CA_FILE` | File CA tùy chỉnh cho HTTPS và WSS |
-| `KGL_CHUNK_KB` | Kích thước chunk trước base64, mặc định 256 KiB, phạm vi 1–512 KiB |
-| `KGL_PING_INTERVAL` | Khoảng cách giữa các ping khi chờ request, mặc định 20 giây |
-| `KGL_SESSION_LIMIT_HOURS` | Số giờ giả định để tính thời gian phiên còn lại, mặc định 12 |
-| `KGL_CONTROL_KERNEL_ID` | ID đầy đủ của kernel phụ trên cùng Jupyter server và VM, dùng để đọc health, hủy inference hoặc dừng đúng instance khi kernel chính bận |
-| `KGL_REQUEST_BYTES` | Giới hạn JSON trước base64, mặc định 524288 byte. Dùng cùng giá trị lúc start và lúc mở proxy |
-| `KGL_INTERRUPT_INFER_KERNEL` | Giá trị `1` cho phép interrupt kernel chính khi cần hủy infer và thiếu kernel phụ. Kernel do kgl tạo có sẵn quyền fallback này |
+| `KGL_HOME` | Local session directory, default `~/.config/kgl` |
+| `KGL_WORKDIR` | VM base directory for relative paths, default `/kaggle/working` |
+| `KGL_PROXY_URL` | Jupyter URL for `kgl connect`. Scripts can supply it on stdin with `--proxy-url -`. |
+| `KGL_PROXY_KEY` | Bearer key for the local HTTP proxy. Required when binding outside loopback. |
+| `KGL_CA_FILE` | Custom CA file for HTTPS and WSS |
+| `KGL_CHUNK_KB` | Chunk size before base64, default 256 KiB, range 1–512 KiB |
+| `KGL_PING_INTERVAL` | Ping interval while waiting, default 20 seconds |
+| `KGL_SESSION_LIMIT_HOURS` | Assumed session lifetime for estimates, default 12 hours |
+| `KGL_CONTROL_KERNEL_ID` | Full ID of a secondary kernel on the same Jupyter server and VM. It can check health, cancel inference, or stop an instance while the primary kernel is busy. |
+| `KGL_REQUEST_BYTES` | JSON size limit before base64, default 524288 bytes. Use the same setting for start and proxy. |
+| `KGL_INTERRUPT_INFER_KERNEL` | Set to 1 to allow interrupting the primary kernel when inference cancellation needs a fallback and no secondary kernel is configured. KGL-created kernels already allow that fallback. |
 
-## Hạn chế đã biết của thiết kế
+## Limits
 
-- Một kernel và một worker xử lý mỗi lần một lượt. Proxy từ chối lượt inference đồng thời với HTTP 503.
-- Backend Transformers trả số token thực trong JSON và trong SSE khi bật `stream_options.include_usage`.
-- WebSocket client tự viết: không hỗ trợ HTTP proxy, nén permessage-deflate.
-- `container_uptime_s` là ước lượng từ `/proc` của container; không phải số liệu chính thức của Kaggle.
-- Chưa có checkpoint/resume, `.ipynb`, MCP.
+- A kernel and worker handle one active request at a time. The proxy returns HTTP 503 for overlapping inference.
+- Transformers reports actual token counts in JSON and in SSE with `stream_options.include_usage`.
+- The WebSocket client supports direct connections. HTTP proxies and permessage-deflate compression are unsupported.
+- KGL estimates container uptime using `/proc`. Check Kaggle for official limits and quotas.
+- KGL supports remote execution through the kernel. Checkpoint/resume, notebook document editing, and MCP are outside this interface.
 
-## Chuyển tiếp HTTP
+## HTTP forwarding
 
-`kgl forward` nhận HTTP trên loopback local và gửi đến cổng loopback đã chọn của notebook. CLI kiểm tra Host, Origin và giới hạn kích thước trước khi gửi qua Jupyter. Request nhỏ và response nhỏ đi trực tiếp trong message. Dữ liệu lớn hơn kích thước chunk dùng cơ chế truyền file có checksum. Forward giữ mã trạng thái, header ứng dụng và dữ liệu nhị phân. Cookie, thông tin origin của trình duyệt và header dành riêng cho từng kết nối được loại bỏ. Kết quả trả về sau khi đã đọc đủ response.
+`kgl forward` relays a local loopback HTTP request to a selected loopback port on the notebook. It checks Host, Origin, and sizes before forwarding. Small bodies travel directly. Larger bodies use checksummed file transfers. Forwarding preserves upstream status, application headers, and binary data. It strips cookies, browser-origin information, and connection-specific headers. The response is buffered before it is returned to the client.

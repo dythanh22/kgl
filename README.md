@@ -1,5 +1,7 @@
 # KGL
 
+English · [Tiếng Việt](README.vi.md)
+
 Run Python on a Kaggle notebook from your terminal and call a model on its GPU through a local HTTP API. KGL connects through the notebook’s Jupyter server. The base package uses the Python standard library on your machine. Model dependencies and weights belong on the notebook.
 
 ## Install and connect

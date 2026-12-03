@@ -1,24 +1,26 @@
 # Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
-|---|---|---|
-| Trang demo trả 404 | Proxy chưa nhận đường dẫn static | Dừng proxy bằng Ctrl-C, chạy `kgl serve proxy --static examples/chat-demo` rồi mở địa chỉ được in ra |
-| Demo ảnh báo lỗi đầu vào | File hỏng, sai định dạng hoặc quá kích thước | Dùng JPEG hoặc PNG tối đa 350 KiB và 16 megapixel. Gửi lại một ảnh hợp lệ |
-| Worker ảnh báo lỗi khi nạp | Thiếu thư viện, checkpoint hoặc kiến trúc không khớp | Xem `kgl serve logs`. Kiểm tra đường dẫn thực trong VM và dùng đúng kiến trúc đã lưu trọng số. [Hướng dẫn checkpoint riêng](../examples/demos.md#use-your-own-checkpoint) |
-| Terminal giữ nguyên sau `kgl serve proxy` | Proxy đang phục vụ ở foreground | Giữ terminal A mở. Ở B chạy `curl --max-time 5 http://127.0.0.1:8001/health`, sau đó gửi một chat request ngắn theo [hướng dẫn gọi API](../README.md#serve-a-language-model). Ctrl-C ở A dừng proxy local |
-| Start báo legacy server | Server còn chạy bằng phiên bản cũ | Đối chiếu instance, dùng bản KGL tương thích với worker cũ để chạy `kgl serve stop`, sau đó `kgl serve start` lại và mở lại proxy local bằng CLI mới |
-| Local health OK nhưng chat lỗi hoặc treo | Local health chỉ kiểm tra tiến trình proxy | Thử `curl -i --max-time 10 http://127.0.0.1:8001/ready`. Trong terminal dùng cùng KGL_HOME, chạy `kgl exec --timeout 30 'print(2)'`. Nếu thành công, kiểm tra `kgl serve status`, backend/model và log. Ghi rõ lần cuối nhận chunk và có nhận dấu kết thúc hay chưa |
-| Stream đứt giữa câu | WS hoặc worker có thể đã mất sau khi phát nội dung | Giữ phần đã nhận cùng thời điểm lỗi. Kiểm tra kết nối và thử một request mới. Nếu cần thử lại, tạo phản hồi mới riêng biệt để tránh ghép trùng prefix |
-| `connection error: ... cannot reach` | URL sai, mạng, proxy hết hạn | Kiểm tra phiên notebook còn chạy; lấy URL mới; `kgl -v connect ...` |
-| `HTTP 403/401 ... expired or not accepted` | Token hết hạn/phiên mới | Kiểm tra phiên đang chạy, sao chép lại VS Code Compatible URL từ panel Kaggle Jupyter Server và connect qua stdin |
-| `HTTP 404 ... does not look like a Jupyter server base URL` | URL không phải gốc Jupyter | Sao chép lại toàn bộ VS Code Compatible URL từ notebook đang chạy và nhập vào prompt của `kgl connect` |
-| `WebSocket upgrade refused (HTTP xxx)` | Proxy chặn WS hoặc thiếu header | Ghi lại mã HTTP; xem `-v`; có thể cần header bổ sung |
-| `kernel not found` / `KernelGone` | Phiên Kaggle đã kết thúc/khởi động lại | `kgl connect` lại; `kgl serve start` lại (VM mới) |
-| `no GPU visible` | Accelerator chưa bật, hoặc Kaggle không gắn GPU | Bật GPU trong Settings, khởi động lại phiên |
-| `serve start` kẹt ở `loading` | Tải model chậm / Internet Off | `kgl serve logs`; bật Internet hoặc đính kèm model dưới dạng dataset |
-| `model failed to load: ... out of memory` | Model quá lớn cho VRAM | Dùng model nhỏ hơn hoặc `--dtype float16` |
-| Proxy local trả 503 `kgl_connection_lost` | WS bị cắt | Thử lại; `kgl status`; kết nối lại nếu kernel mất |
-| `kgl infer` chậm lần đầu | Khởi tạo CUDA/compile | Bỏ qua lần đầu khi đo p50/p95 (doctor dùng cả lần đầu) |
-| Cần ghi log chi tiết | | `kgl -v <lệnh>` (URL luôn được redact) |
+English · [Tiếng Việt](vi/TROUBLESHOOTING.md)
 
-Quota và thời gian còn lại: `kgl status` chỉ hiển thị ước lượng từ uptime của container; quota hàng tuần **không đọc được** (chưa có API chính thức). Hãy xem trong cài đặt tài khoản Kaggle.
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| Demo page returns 404 | The proxy needs a static directory | Stop the proxy with Ctrl-C and run `kgl serve proxy --static examples/chat-demo` from the repository root. |
+| Image demo rejects an input | The image is damaged, unsupported or too large | Use a JPEG or PNG up to 350 KiB and 16 megapixels. |
+| Image worker fails to load | Missing dependencies, incorrect checkpoint path or mismatched architecture | Read `kgl serve logs`, then verify the VM path and model architecture. [Custom checkpoints](../examples/demos.md#use-your-own-checkpoint) |
+| `kgl serve proxy` keeps the terminal occupied | The proxy runs in the foreground | Leave it running and use another terminal to call the API. Ctrl-C stops the local proxy. [API example](../README.md#serve-a-language-model) |
+| Start reports a legacy server | A worker is running with an older protocol | Verify the instance and use a compatible KGL version to stop it. Then start the worker and local proxy with the new CLI. |
+| `/health` works but chat fails or stalls | `/health` checks local proxy liveness | Call `curl -i --max-time 10 http://127.0.0.1:8001/ready`. With the same `KGL_HOME`, run `kgl exec --timeout 30 'print(2)'`, then check `kgl serve status` and logs. |
+| Stream ends early | The WebSocket or worker may have failed after emitting content | Keep the partial response and check readiness. If retrying, create a fresh response to avoid duplicating the prefix. |
+| `connection error: ... cannot reach` | An incorrect URL, network failure or expired session | Check that the notebook is running, copy a fresh URL and try `kgl -v connect`. |
+| HTTP 401 or 403 | The credential may have expired or the notebook restarted | Copy the VS Code Compatible URL from the running notebook and reconnect using the hidden prompt or stdin. |
+| HTTP 404 for the Jupyter base URL | The URL may be incomplete or point to another resource | Copy the full VS Code Compatible URL and enter it at the `kgl connect` prompt. |
+| `WebSocket upgrade refused (HTTP xxx)` | A proxy may block the upgrade or require headers | Record the HTTP status and check verbose output with `kgl -v`. |
+| `kernel not found` or `KernelGone` | The notebook ended or restarted | Reconnect. Check the new VM before starting a worker. |
+| `no GPU visible` | The notebook has no accelerator | Enable a GPU in notebook settings and restart the session. |
+| `serve start` stays at `loading` | Model download is slow or internet access is disabled | Check `kgl serve logs`. Enable notebook internet or attach the model as input. |
+| Model fails to load with out-of-memory | Weight and cache requirements exceed VRAM | Use a smaller model or select `--dtype float16` where supported. |
+| Proxy returns HTTP 503 `kgl_connection_lost` | The WebSocket closed | Run `kgl status` and check readiness before sending a new request. Reconnect if the kernel is gone. |
+| First `kgl infer` is slow | CUDA initialization or compilation | Measure the first request separately from warm requests. Doctor includes the first request. |
+| More diagnostics are needed | | Run `kgl -v <command>`. Review output before sharing it. |
+
+`kgl status` estimates the remaining session time from container uptime. Check your Kaggle account for the weekly quota.
