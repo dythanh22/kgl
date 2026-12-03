@@ -3,58 +3,39 @@
 import json
 import os
 
-from ...backends import DEFAULT_BACKEND, DEFAULT_GGUF_BACKEND, OPTIONS, backend_spec
-from ...client.llama import prepare_llama
+from ...backends import OPTIONS, backend_spec
 from ...client.serve_manager import ServeManager
-from ...core.state import ServeRecord
+from ...client.worker import StartRequest, health as worker_health, start as start_worker_api, stop as stop_worker_api
 from ...core.errors import KglError, ServeError
 from ...proxy.handler import make_proxy_server
 from ..common import EXIT_OK, with_runtime, eprint
 from .models import provision_output
 
 
+def _start_request_from_args(a) -> StartRequest:
+    option_values = {name: getattr(a, name) for name, opt in OPTIONS.items() if opt.public}
+    return StartRequest(
+        model=a.model,
+        backend=a.backend,
+        dtype=a.dtype,
+        port=a.port,
+        wait=not a.no_wait,
+        wait_timeout=a.wait_timeout,
+        require_gpu=a.require_gpu,
+        preset=a.preset,
+        hf_repo=a.hf_repo,
+        quant=a.quant,
+        model_dir=a.model_dir,
+        hf_token_file=a.hf_token_file,
+        **option_values,
+    )
+
+
 @with_runtime
 def start(a, rt, s, store):
-    start_worker(a, rt, s, store)
+    start_worker_api(rt, store, s, _start_request_from_args(a), progress=eprint, output=provision_output)
     print("model server ready" if not a.no_wait else "model server launching")
     return EXIT_OK
-
-
-def start_worker(a, rt, s, store, *, recorded=None, progress=eprint, output=provision_output):
-    mgr = ServeManager(rt, a.port)
-    backend = a.backend or (DEFAULT_GGUF_BACKEND if a.preset or a.hf_repo else DEFAULT_BACKEND)
-    spec = backend_spec(backend)
-    options = {name: getattr(a, name) for name, opt in OPTIONS.items()
-               if opt.public and getattr(a, name) is not None}
-    model = a.model or spec.default_model
-    try:
-        spec.validate_options(options, a.require_gpu)
-    except ValueError as exc:
-        raise ServeError(str(exc)) from exc
-    if spec.passthrough:
-        model, resolved = prepare_llama(rt, a, s.llama_manifest, output)
-        options.update(resolved)
-    elif any(value is not None for value in (a.preset, a.hf_repo, a.quant, a.hf_token_file)):
-        raise ServeError("GGUF options require the llama backend")
-
-    def record_start(result):
-        s.serve = ServeRecord(port=a.port, model=spec.model_id(model), backend=backend,
-                              instance=result["instance"], state="starting", **options.get("settings", {}))
-        store.save(s, expected=s)
-        if recorded:
-            recorded(s, result)
-
-    h = mgr.start(model, backend, a.dtype, wait=not a.no_wait,
-                  wait_timeout=a.wait_timeout, progress=progress, require_gpu=a.require_gpu,
-                  options=options, on_start=record_start)
-    if not a.no_wait:
-        health = h["health"]
-        s.serve.state = "ready"
-        for key in ("capabilities", "defaults", "alias", "quant"):
-            if key in health:
-                setattr(s.serve, key, health[key])
-        store.save(s, expected=s)
-    return h
 
 
 @with_runtime
@@ -65,19 +46,7 @@ def logs(a, rt, s, store):
 
 @with_runtime
 def status(a, rt, s, store):
-    if not s.serve:
-        raise KglError("no model server recorded; run `kgl serve start` first")
-    mgr = ServeManager(rt, s.serve.port)
-    kernel = rt.client.get_kernel(s.kernel_id)
-    busy = kernel.get("execution_state") == "busy"
-    if busy and (rt.settings.control_kernel_id or s.control_kernel_id) in (None, s.kernel_id):
-        result = {"state": "busy", "instance": s.serve.instance}
-    else:
-        result = mgr.health()
-        expected = s.serve.instance
-        if expected and result.get("health") and result["health"].get("instance") != expected:
-            result["state"] = "wrong_instance"
-    print(json.dumps(result, indent=2))
+    print(json.dumps(worker_health(rt, s), indent=2))
     return EXIT_OK
 
 
@@ -86,10 +55,18 @@ def stop(a, rt, s, store):
     if not s.serve:
         print(json.dumps(ServeManager(rt).stop()))
         return EXIT_OK
-    mgr = ServeManager(rt, s.serve.port)
-    print(json.dumps(mgr.stop(s.serve.instance)))
-    s.serve = None
-    store.save(s, expected=s)
+    if not s.serve.instance:
+        # Legacy compatibility path for session records saved without an instance ID.
+        mgr = ServeManager(rt, s.serve.port)
+        print(json.dumps(mgr.stop()))
+        s.serve = None
+        store.save(s, expected=s)
+        return EXIT_OK
+    result = stop_worker_api(rt, store, s, instance=s.serve.instance)
+    if result.status == "unconfirmed":
+        raise ServeError(result.detail or "worker stop was not confirmed",
+                         code=result.error_code or "outcome_unknown")
+    print(json.dumps({"stopped": True, "pid": result.pid, "status": result.status}))
     return EXIT_OK
 
 

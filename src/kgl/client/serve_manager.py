@@ -69,20 +69,28 @@ class ServeManager:
             value = options[name]
             args.extend([OPTIONS[name].flag, json.dumps(value, sort_keys=True) if isinstance(value, dict) else str(value)])
         r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args)
-        say("server process already running" if r.get("already_running")
-            else f"server process started (pid {r['pid']})")
+        if r.get("error_code"):
+            raise ServeError(str(r.get("error") or r["error_code"]), code=str(r["error_code"]))
         try:
+            say("server process already running" if r.get("already_running")
+                else f"server process started (pid {r['pid']})")
             if on_start:
                 on_start(r)
             if not wait:
                 return r
             result = self.wait_ready(wait_timeout, say, r["instance"], backend, spec.model_id(model))
-        except (KglError, OSError, KeyboardInterrupt):
-            if r.get("started"):
+        except BaseException as exc:
+            if r.get("started") and r.get("instance"):
                 try:
                     self.stop(r["instance"])
-                except (KglError, TimeoutError) as exc:
-                    log.warning("server cleanup was not confirmed: %s", exc)
+                except (KglError, TimeoutError, OSError) as cleanup_exc:
+                    log.warning("server cleanup was not confirmed for instance %s: %s",
+                                r["instance"], cleanup_exc)
+                    try:
+                        exc.recovery_instance = r["instance"]
+                        exc.cleanup_error = str(cleanup_exc)
+                    except AttributeError:
+                        pass
             raise
         result["started"] = bool(r.get("started"))
         return result
@@ -116,7 +124,8 @@ class ServeManager:
             if state == "ready":
                 health = h["health"]
                 if (health.get("instance"), health.get("backend"), health.get("model")) != (instance, backend, model):
-                    raise ServeError("unexpected server identity, backend or model on requested port")
+                    raise ServeError("unexpected server identity, backend or model on requested port",
+                                     code="instance_mismatch")
                 return h
             if h.get("health", {}).get("status") == "error":
                 raise ServeError("model failed to load: " + str(h["health"].get("error"))
@@ -124,15 +133,19 @@ class ServeManager:
             if state == "down" and time.monotonic() - t0 > 30:
                 raise ServeError("server not responding:\n" + "\n".join(h.get("log_tail", [])))
             time.sleep(min(1.0, max(0, timeout - (time.monotonic() - t0))))
-        raise ServeError(f"timed out after {timeout:.0f}s waiting for model; see `kgl serve logs`")
+        raise ServeError(f"timed out after {timeout:.0f}s waiting for model; see `kgl serve logs`",
+                         code="timeout")
 
     def stop(self, instance: str | None = None) -> dict:
         control = self.rt.control_runtime() if instance else None
         try:
-            return (control or self.rt).call(SERVE_STOP, timeout=20, DIR=self.dir, INSTANCE=instance)
+            r = (control or self.rt).call(SERVE_STOP, timeout=20, DIR=self.dir, INSTANCE=instance)
         finally:
             if control:
                 control.close()
+        if r.get("error_code"):
+            raise ServeError(str(r.get("error") or r["error_code"]), code=str(r["error_code"]))
+        return r
 
     def logs(self, n: int = 50) -> list[str]:
         return self.rt.call(SERVE_LOGS, DIR=self.dir, N=n).get("lines", [])

@@ -96,7 +96,8 @@ def infer_chat(rt: Runtime, port: int, payload: dict,
     limit = rt.settings.request_bytes
     if len(data) > limit:
         raise ServeError(f"inference request exceeds {limit // 1024} KiB" if limit % 1024 == 0
-                         else f"inference request exceeds {limit} bytes")
+                         else f"inference request exceeds {limit} bytes",
+                         code="request_too_large")
     marker = new_marker()
     parser = MarkerParser(handle, marker=marker, retain=False)
     code = render(INFER, marker=marker, PAYLOAD=base64.b64encode(data).decode(),

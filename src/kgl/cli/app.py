@@ -10,7 +10,7 @@ from ..backends import BACKENDS, DEFAULT_MODEL, DOCTOR_BACKENDS, INSTALLABLE_BAC
 from .. import __version__
 from ..client.model_fetch import INSTALL_DIR, MODEL_DIR
 from ..core.config import Settings, seconds
-from ..core.errors import AuthError, ConnectionLost, ExecutionError, KernelGone, KglError, NoSession
+from ..core.errors import AuthError, ConnectionLost, ExecutionError, KernelGone, KglError, NoSession, ServeError
 from ..core.state import SessionStore
 from .commands.doctor import cmd_doctor
 from .commands.execute import cmd_exec
@@ -171,6 +171,15 @@ def main(argv: list[str] | None = None) -> int:
     except NoSession as e:
         eprint(f"error: {e}")
         return EXIT_CONNECTION
+    except ServeError as e:
+        if e.code in ("outcome_unknown", "timeout"):
+            eprint(f"connection error: {e}")
+            return EXIT_CONNECTION
+        if e.code in ("config_conflict", "instance_mismatch", "unsupported_protocol", "checksum_mismatch"):
+            eprint(f"remote error: {e}")
+            return EXIT_REMOTE
+        eprint(f"error: {e}")
+        return EXIT_ERROR
     except KglError as e:
         eprint(f"error: {e}")
         return EXIT_ERROR

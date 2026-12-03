@@ -69,7 +69,10 @@ def vm_operation(rt, operation, options, timeout, write):
                                check=True, capture_output=False)
     if not events:
         raise ProtocolError(f"{operation} completed without a result")
-    return events[-1]
+    result = events[-1]
+    if isinstance(result, dict) and result.get("error_code"):
+        raise ServeError(str(result.get("error") or result["error_code"]), code=str(result["error_code"]))
+    return result
 
 
 def fetch_model(rt, preset, repo, quant, directory, token_file, timeout, write):

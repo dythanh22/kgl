@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from kgl import remote
-from kgl.core.errors import ConnectionLost, ExecutionError, KernelGone
+from kgl.core.errors import ConnectionLost, ExecutionError, KernelGone, ServeError
 from kgl.client.files import upload_file
 from kgl.transport.jupyter import KernelChannel
 from kgl.client.serve_manager import ServeManager
@@ -116,16 +116,19 @@ class RecoveryTests(FakeEnvTest):
         directory = Path(mgr.dir)
         directory.mkdir()
         (directory / "serve.pid").write_text(str(os.getpid()))
-        with self.assertRaisesRegex(ExecutionError, "stale PID"):
+        with self.assertRaisesRegex(ServeError, "stale PID") as stale:
             mgr.stop()
+        self.assertEqual(stale.exception.code, "instance_mismatch")
         (directory / "serve.pid").unlink()
         health = mgr.start("echo", "echo", wait_timeout=15)["health"]
         self.mgr = mgr
         self.assertEqual(health["device"], "cpu")
-        with self.assertRaisesRegex(ExecutionError, "different server instance"):
+        with self.assertRaisesRegex(ServeError, "different server instance") as mismatch:
             mgr.stop("previous-instance")
-        with self.assertRaisesRegex(ExecutionError, "configuration conflicts"):
+        self.assertEqual(mismatch.exception.code, "instance_mismatch")
+        with self.assertRaisesRegex(ServeError, "configuration conflicts") as conflict:
             mgr.start("other", "transformers")
+        self.assertEqual(conflict.exception.code, "config_conflict")
         self.assertTrue(mgr.stop(health["instance"])["stopped"])
         self.assertTrue(mgr.stop()["stopped"])
 

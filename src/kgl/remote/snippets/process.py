@@ -5,6 +5,12 @@ d = Path(__DIR__)
 d.mkdir(parents=True, exist_ok=True)
 pidf, metadata = d / "serve.pid", d / "serve.json"
 
+class _CodedError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def inspect_process():
     saved = json.loads(metadata.read_text()) if metadata.exists() else {}
     if not saved and not pidf.exists():
@@ -18,9 +24,9 @@ def inspect_process():
         argv = (proc / "cmdline").read_bytes().decode().split(chr(0))
         if (len(argv) < 2 or argv[1] not in (str(d / "serve.py"), str(d / "serve.pyz"))
                 or os.getpgid(pid) != pid):
-            raise RuntimeError("stale PID belongs to another process")
+            raise _CodedError("instance_mismatch", "stale PID belongs to another process")
         if saved and (saved["pid"] != pid or saved["start_ticks"] != fields[19]):
-            raise RuntimeError("server PID identity changed")
+            raise _CodedError("instance_mismatch", "server PID identity changed")
         return pid, argv[2:-1], saved
     except (FileNotFoundError, ProcessLookupError):
         return None

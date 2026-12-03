@@ -137,11 +137,11 @@ def verify_model(model, quant, expected_hash):
         marker = None
     cached = marker is not None and marker.is_file()
     if not cached and _hash(path) != expected_hash:
-        raise ValueError(f"SHA-256 mismatch for {quant}: {path}")
+        return {"error_code": "checksum_mismatch", "error": f"SHA-256 mismatch for {quant}: {path}"}
     after = path.stat()
     if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (
             info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns):
-        raise ValueError(f"GGUF changed during SHA-256 verification for {quant}: {path}")
+        return {"error_code": "checksum_mismatch", "error": f"GGUF changed during SHA-256 verification for {quant}: {path}"}
     if marker is not None and not cached:
         marker.touch(mode=0o600, exist_ok=True)
     elapsed = time.monotonic() - start
@@ -179,7 +179,8 @@ def fetch(repo, quant, directory, revision="main", filename=None, checksum_file=
                 path = directory_path / name
                 expected = expected_hash or checksum(sidecar.read_text(), name)
                 if _hash(path) != expected:
-                    raise ValueError(f"checksum mismatch for attached file {path.name}")
+                    return {"error_code": "checksum_mismatch",
+                            "error": f"checksum mismatch for attached file {path.name}"}
                 return {"path": str(path), "source": "dataset", "sha256": expected, "size": path.stat().st_size}
 
     root = Path(directory).expanduser().resolve()
@@ -212,7 +213,8 @@ def fetch(repo, quant, directory, revision="main", filename=None, checksum_file=
         if not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError(f"no SHA-256 available for {name}")
     if expected_hash and expected != expected_hash:
-        raise ValueError("remote SHA-256 does not match the pinned preset")
+        return {"error_code": "checksum_mismatch",
+                "error": "remote SHA-256 does not match the pinned preset"}
     dest = root / repo / pinned / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(".gguf.part")
@@ -250,7 +252,7 @@ def fetch(repo, quant, directory, revision="main", filename=None, checksum_file=
                     raise ValueError(f"GGUF download returned HTTP {exc.code}") from None
             if _hash(part) != expected:
                 part.unlink()
-                raise ValueError("GGUF checksum mismatch")
+                return {"error_code": "checksum_mismatch", "error": "GGUF checksum mismatch"}
             part.replace(dest)
     return {"path": str(dest), "source": "huggingface", "revision": pinned,
             "size": dest.stat().st_size, "sha256": expected}

@@ -123,7 +123,8 @@ class SessionStore:
                     return session.kernel_id, session.connected_at, session.revision
 
                 if identity(current) != identity(expected):
-                    raise KglError("session changed in another terminal; run kgl status")
+                    raise KglError("session changed in another terminal; run kgl status",
+                                   code="session_changed")
             yield
 
     def save(self, session: Session, *, expected=_UNCHECKED) -> None:
