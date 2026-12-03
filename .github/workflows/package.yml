@@ -8,6 +8,8 @@ jobs:
         python: ['3.10', '3.12']
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -29,7 +31,11 @@ jobs:
               for item in (root / "tests").iterdir():
                   if item.is_file() and item.suffix == ".py" and not item.name.startswith("test_qwen_") and item.name != "test_desktop.py":
                       shutil.copy(item, tests_dst / item.name)
+              shutil.copy(root / "tests/test_desktop.py", tests_dst / "test_desktop.py")
               env = dict(os.environ, PYTHONPATH=str(work / "src"))
+              subprocess.run([sys.executable, "-m", "unittest", "tests.test_desktop.LauncherTests", "-q"],
+                             cwd=work, env=env, check=True)
+              (tests_dst / "test_desktop.py").unlink()
               subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-q"],
                              cwd=work, env=env, check=True)
           PY

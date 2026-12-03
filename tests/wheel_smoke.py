@@ -1,6 +1,7 @@
-"""Offline packaging & M2 verification: python -m tests.wheel_smoke."""
+"""Offline acceptance of the installed KGL wheel and M1 gateway upgrade."""
 from __future__ import annotations
 
+import argparse
 import ast
 import hashlib
 from http.client import HTTPConnection
@@ -41,6 +42,10 @@ def _check_qwen_public_imports(root: Path, target: Path) -> None:
         text=True,
     )
     allowed = json.loads(out)
+    public_api = {"Settings", "SessionStore", "Runtime", "upload_file", "download_file",
+                  "infer_chat", "KglError", "ServeError", "StartRequest", "StartResult",
+                  "StopResult", "start_worker", "worker_health", "stop_worker", "read_preset"}
+    assert public_api <= set(allowed["kgl"]), public_api - set(allowed["kgl"])
     for py_file in sorted(qwen_dir.glob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
@@ -313,15 +318,6 @@ finally:
 
 def _run_m1_to_m2_upgrade_check(root: Path, work: Path, target_m2: Path, fake_url: str) -> None:
     """Start gateway with M1 baseline wheel, then operate/reuse/stop it using the M2 wheel."""
-    if not (root / ".git").exists():
-        return
-    probe_rev = subprocess.run(
-        ["git", "cat-file", "-e", f"{M1_BASELINE_REV}^{{commit}}"],
-        cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-    )
-    if probe_rev.returncode != 0:
-        return
-
     src_m1 = work / "source_m1"
     src_m1.mkdir()
     archive = subprocess.check_output(
@@ -491,21 +487,28 @@ def _run_sam3_fixture_flow(work: Path, target: Path, env: dict[str, str]) -> Non
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wheel", type=Path, help="test this existing wheel")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        source = work / "source"
-        shutil.copytree(root / "src/kgl", source / "src/kgl", symlinks=True,
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("LICENSE", "README.md", "pyproject.toml"):
-            shutil.copy(root / name, source)
-
         def pip(*args):
             subprocess.run([sys.executable, "-m", "pip", *args], cwd=work, check=True)
 
-        pip("wheel", "--no-deps", "--no-build-isolation", "--no-index", str(source))
+        wheel = args.wheel
+        if wheel is None:
+            source = work / "source"
+            shutil.copytree(root / "src/kgl", source / "src/kgl", symlinks=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("LICENSE", "README.md", "pyproject.toml"):
+                shutil.copy(root / name, source)
+            pip("wheel", "--no-deps", "--no-build-isolation", "--no-index", str(source))
+            wheel = next(work.glob("*.whl"))
+        wheel = wheel.resolve(strict=True)
+        print(f"Testing {wheel.name} SHA-256 {hashlib.sha256(wheel.read_bytes()).hexdigest()}", flush=True)
         target = work / "install"
-        pip("install", "--no-index", "--no-deps", "--target", str(target), str(next(work.glob("*.whl"))))
+        pip("install", "--no-index", "--no-deps", "--target", str(target), str(wheel))
         assert not (target / "kgl/proxy/demo.html").exists()
         assert not (target / "kgl/presets").exists()
         assert (target / "kgl/remote/snippets/infer.py").is_file()
@@ -530,7 +533,14 @@ def main():
             return subprocess.run([str(target / "bin/kgl"), *args], input=data, text=True,
                                   stdout=subprocess.PIPE, cwd=work, env=env, timeout=45, check=True).stdout
 
-        cli("--version")
+        version = subprocess.check_output(
+            [sys.executable, "-S", "-c",
+             "import kgl; from importlib.metadata import version; "
+             "assert kgl.__version__ == version('kgl'); print(kgl.__version__)"],
+            cwd=work, env=env, text=True,
+        ).strip()
+        assert cli("--version").strip() == f"kgl {version}"
+        assert wheel.name.split("-")[1] == version
         cli("--help")
         fake = FakeJupyter()
         try:
@@ -557,7 +567,7 @@ def main():
             _run_m1_to_m2_upgrade_check(root, work, target, fake.url)
         finally:
             fake.stop()
-        print("wheel smoke OK (CLI + D4 + real Qwen + SAM3 fixture + M1->M2 upgrade)")
+        print("wheel smoke OK (CLI + D4 + real Qwen + SAM3 fixture + M1->candidate upgrade)")
 
 
 if __name__ == "__main__":

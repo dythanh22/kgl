@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.2.0rc1
+
+- Pass an explicit preset path or put NAME.json in the current directory. Short names previously searched examples subdirectories. Existing presets and llama manifests without a schema field are read as v1.
+- Use the public worker lifecycle API for start, health and instance-specific stop. CLI callers retain the legacy stop path for records without an instance.
+- Forward accepts an upstream socket timeout. A delivered POST with an uncertain outcome requires reconciliation.
+- Reusing a matching worker skips gateway upload. Restart can reuse the verified gateway archive. Qwen preparation shares a Runtime and returns structured phase results.
+- The base wheel requires Python 3.10+ and uses the standard library. Optional Linux desktop session management uses the desktop extra on Python 3.11+.
+
+See the [integration contract](docs/INTEGRATION.md) for recovery and migration.

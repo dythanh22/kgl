@@ -1,6 +1,6 @@
 # Build và khôi phục llama.cpp cho Qwen trên Kaggle
 
-Chạy các lệnh Bash từ gốc repo, trong `myenv`, với `KGL_HOME` của notebook đích. Bản build dùng hằng ngày được ghim trong [preset](qwen3.8-35b-a3b.json). Dùng tài liệu này khi cần kiểm binary, khôi phục riêng bản build hoặc chuẩn bị dataset build mới.
+Chạy các lệnh Bash từ gốc repo, trong môi trường đã cài KGL, với `KGL_HOME` của notebook đích. Bản build dùng hằng ngày được ghim trong [preset](qwen3.8-35b-a3b.json). Dùng tài liệu này khi cần kiểm binary, khôi phục riêng bản build hoặc chuẩn bị dataset build mới.
 
 ## 1. Kiểm tra phiên, GGUF và build sẵn có
 
@@ -40,7 +40,7 @@ Nếu thiếu GGUF, gắn model qua **Add Input** trong Kaggle. File thử nghi�
 
 Với phiên Kaggle mới, dùng [hướng dẫn vận hành](QWEN35B-KAGGLE.md) để chuẩn bị hai T4 và gắn GGUF. Preset ghim dataset build riêng tư và version. Notebook dùng `kagglehub` để đọc đúng version. Nếu chưa có bản build, `ready.py` chạy cả khôi phục và nạp model.
 
-Để chỉ chạy bước chuẩn bị và khôi phục, chạy lệnh dưới bằng cùng Python của `myenv` và `KGL_HOME`. Lệnh dùng chung hàm kiểm manifest, SM75 và binary của `ready.py`. Nó in cổng phục vụ đã ghi hoặc một cổng trống để kiểm tra. [Mã khôi phục](restore_worker.py)
+Để chỉ chạy bước chuẩn bị và khôi phục, chạy lệnh dưới bằng cùng Python của môi trường đã cài KGL và `KGL_HOME`. Lệnh dùng chung hàm kiểm manifest, SM75 và binary của `ready.py`. Nó in cổng phục vụ đã ghi hoặc một cổng trống để kiểm tra. [Mã khôi phục](restore_worker.py)
 
 ```bash
 python - <<'PYTHON'
@@ -138,5 +138,3 @@ kgl exec --shell --timeout 20 'nvidia-smi --query-gpu=index,memory.used --format
 ```
 
 Cả hai phản hồi cần có `text` chứa `Paris` và `finish_reason: stop`. Nếu lượt chạm giới hạn trước khi có nội dung, ghi lần trượt rồi thử lại với giới hạn phù hợp hoặc thử tắt Thinking qua proxy. Khi so sánh độ trễ, ghi `timings.cache_n` vì request lặp có thể dùng prompt cache. `ttft_first_token_s` tính từ token đầu tiên, gồm reasoning; `ttft_first_content_s` tính tới nội dung câu trả lời đầu tiên.
-
-[Kết quả gốc của ca build và thử 4K](../../docs/reports/2026-11-25-qwen-l9-l10.md#kết-quả-gốc-của-ca-build-4k) · [Báo cáo các mức context](../../docs/reports/2026-11-24-qwen-m3-5.md)

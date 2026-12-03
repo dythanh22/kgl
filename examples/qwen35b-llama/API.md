@@ -1,6 +1,6 @@
 # Gọi Qwen từ curl và Python
 
-Sau khi chạy `ready.py` và `proxy.py` trong `myenv`, dùng Base URL `http://127.0.0.1:8001/v1` và model `qwen-local`. Alias trong preset được liệt kê ở `/v1/models` khi worker đúng model, quant và instance đã sẵn sàng. API cũng chấp nhận ID chính tắc. Với session cũ thiếu alias, khởi động lại worker theo hướng dẫn Qwen khi có thể gián đoạn phục vụ. Với proxy chạy từ trước khi có alias, khởi động lại tiến trình proxy để nạp mã mới. [Hướng dẫn khởi động](QWEN35B-KAGGLE.md)
+Sau khi chạy `ready.py` và `proxy.py` trong môi trường đã cài KGL, dùng Base URL `http://127.0.0.1:8001/v1` và model `qwen-local`. Alias trong preset được liệt kê ở `/v1/models` khi worker đúng model, quant và instance đã sẵn sàng. API cũng chấp nhận ID chính tắc. Với session cũ thiếu alias, khởi động lại worker theo hướng dẫn Qwen khi có thể gián đoạn phục vụ. Với proxy chạy từ trước khi có alias, khởi động lại tiến trình proxy để nạp mã mới. [Hướng dẫn khởi động](QWEN35B-KAGGLE.md)
 
 ## Xác thực
 
@@ -54,7 +54,7 @@ Giới hạn sinh áp dụng cho cả reasoning và câu trả lời. Chọn m�
 
 ## Python · Trích xuất đầu việc từ ghi chú
 
-Từ gốc repo, trong `myenv`:
+Từ gốc repo, trong môi trường đã cài KGL:
 
 ```bash
 python examples/qwen35b-llama/action_items.py <<'NOTES'
@@ -74,7 +74,7 @@ Quân chỉ góp ý dùng lại mẫu cũ và không nhận việc.
 NOTES
 ```
 
-Kết quả mong đợi có hai người được giao, gồm hạn “trước thứ Sáu” của Lan và `null` cho Minh. Đối chiếu từng trường với ghi chú trước khi dùng kết quả. Chẳng hạn, “thứ Sáu” và “trước thứ Sáu” là hai hạn khác nhau. [Kết quả chạy lại ví dụ](../../docs/reports/2026-11-25-qwen-l9-l10.md)
+Kết quả mong đợi có hai người được giao, gồm hạn “trước thứ Sáu” của Lan và `null` cho Minh. Đối chiếu từng trường với ghi chú trước khi dùng kết quả. Chẳng hạn, “thứ Sáu” và “trước thứ Sáu” là hai hạn khác nhau.
 
 Dùng `--json` cho phản hồi JSON hoặc `--json --stream` để nhận qua SSE. Cả hai chế độ chỉ ghi stdout sau khi xác nhận phản hồi hoàn tất và kiểm cấu trúc `{"items":[{"owner":"…","task":"…","due":null}]}`. Giới hạn sinh của script là 768 token, timeout đọc HTTP là 120 giây. Proxy áp dụng giới hạn request mặc định 512 KiB. Khi chạy lại sau khi đổi VM, giữ nguyên Base URL, alias và ghi chú để đối chiếu. Có thể truyền ghi chú từ tệp bằng `< ghi-chu.txt`. Với một proxy thử, dùng `--base-url http://127.0.0.1:PORT/v1`.
 

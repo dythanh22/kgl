@@ -411,6 +411,13 @@ with Launcher(sys.argv[1], None).lock():
         self.assertEqual(self.launcher.execute("detach").phase, "idle")
         self.app.stop_proxy.assert_called_once()
 
+
+class QwenLauncherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+
     def test_qwen_refresh_and_idempotent_make_launcher(self):
         from kgl.core.config import Settings
         from kgl.core.errors import ConnectionLost

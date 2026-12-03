@@ -1,6 +1,6 @@
 """kgl - drive a Kaggle GPU notebook runtime from your own machine."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0rc1"
 
 from .client.files import download_file, upload_file
 from .client.infer import infer_chat

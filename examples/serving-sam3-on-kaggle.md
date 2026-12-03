@@ -12,10 +12,9 @@ Các lệnh dưới đây chạy trong Bash trên máy local. Nội dung bên tr
 
 Trong notebook Kaggle, bật GPU, bật Internet để cài gói và bật **Kaggle Jupyter Server**. Qua **Add Input**, gắn model hoặc dataset chứa checkpoint `sam3.pt`. Quy trình này dùng revision `3c879f39826c281e95690f02c7821c4de09afae7` và SHA-256 có sẵn trong `.env.example`. File checkpoint đã kiểm có dung lượng khoảng 3,45 GB. [Thông tin checkpoint](sam3-service/DEPLOYMENT.md#2-checkpoint-và-api-key)
 
-Từ thư mục gốc repo `kgl`, kích hoạt môi trường local của bạn. Ví dụ này dùng `myenv`. Khi `kgl connect` nhắc nhập URL, dán **VS Code Compatible URL** từ mục **Manually Connect** của Kaggle.
+Từ thư mục gốc repo `kgl`, kích hoạt môi trường local của bạn. Khi `kgl connect` nhắc nhập URL, dán **VS Code Compatible URL** từ mục **Manually Connect** của Kaggle.
 
 ```bash
-conda activate myenv
 kgl connect
 kgl exec --shell 'nvidia-smi && df -h /kaggle/working'
 

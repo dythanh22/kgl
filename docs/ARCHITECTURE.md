@@ -38,14 +38,13 @@ Agent / app / browser / terminal
 | [`vm/`](../src/kgl/vm) | Gateway, trạng thái generation, adapter backend và công cụ chuẩn bị llama.cpp trên VM |
 | [`backends.py`](../src/kgl/backends.py) | Backend và hợp đồng tùy chọn khởi động dùng chung |
 
-Bề mặt công khai trong [`kgl/__init__.py`](../src/kgl/__init__.py) gồm `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat`, `KglError`, `ServeError`, `StartRequest`, `StartResult`, `StopResult`, `start_worker`, `worker_health` và `stop_worker`. Extra tùy chọn [`kgl.desktop`](../src/kgl/desktop/__init__.py) xuất `KaggleSessions`, `Launcher`, `Record`, `LaunchError` và `parse_notebook`.
+Bề mặt công khai trong [`kgl/__init__.py`](../src/kgl/__init__.py) gồm `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat`, `KglError`, `ServeError`, `StartRequest`, `StartResult`, `StopResult`, `start_worker`, `worker_health`, `stop_worker` và `read_preset`. Extra tùy chọn [`kgl.desktop`](../src/kgl/desktop/__init__.py) xuất `KaggleSessions`, `Launcher`, `Record`, `LaunchError` và `parse_notebook`.
 
 - **Vòng đời worker & phục hồi:** `start_worker(..., on_start=...)` lưu `session.serve` theo `revision` và gọi `on_start(session, StartResult)` ngay sau khi VM trả `instance` (trước khi chờ ready). Nếu lỗi xảy ra ở `progress`, `on_start`, chờ ready hoặc lần `save` sau ready, KGL chỉ dừng worker mới do lượt gọi đó tạo (giữ nguyên worker tái dùng); nếu cleanup chưa xác nhận được, exception giữ `recovery_instance` và `cleanup_error`. `stop_worker(..., instance=...)` yêu cầu `instance` tường minh, kiểm `protocol == 2` trước khi gửi signal, và trả `StopResult(status="stopped"|"absent"|"unconfirmed")`; khi `unconfirmed` hoặc lỗi, `session.serve` được giữ nguyên để đối soát. Đường CLI `kgl serve stop` vẫn hỗ trợ tương thích khi `session.serve` cũ thiếu `instance`.
-- **Trạng thái ví dụ:** `examples/agent` và `examples/qwen35b-llama` không còn import `kgl.cli.*`; Qwen dùng `kgl` (`start_worker`, `stop_worker`, `StartRequest`, `KglError.code`) cùng `kgl.desktop` và chỉ còn phụ thuộc `read_preset`/`INSTALL_DIR` chờ chốt schema preset theo D4 ở M2. Preset JSON nằm cạnh ứng dụng của model. Chi tiết đường cơ sở xem [hồ sơ M0](reports/2026-12-03-kgl-m0.md).
 
 ## Luồng inference
 
-1. `kgl serve start`: upload `serve.pyz` (xác minh sha256) → `subprocess.Popen(..., start_new_session=True)` trên VM → ghi instance `starting` vào phiên local → poll `/health` qua kernel (`loading` → `ready`). Tiến trình llama.cpp nằm cùng process group với gateway.
+1. `kgl serve start`: dùng lại worker khớp cấu hình hoặc kiểm SHA-256 của gateway, upload nếu cần → `subprocess.Popen(..., start_new_session=True)` trên VM → ghi instance `starting` vào phiên local → poll `/health` qua kernel (`loading` → `ready`). Tiến trình llama.cpp nằm cùng process group với gateway.
 2. `kgl infer` hoặc proxy nhận request → đóng gói JSON base64 → `execute_request` chạy snippet `INFER` trên VM → snippet gọi route nội bộ trên loopback với ID request và ID instance đã lưu → JSON hoặc SSE đi về máy local qua marker stdout. `POST /handle` chuyển JSON tới hàm handle của module Python trên VM.
 3. Không có cổng nào mở ra internet.
 
@@ -83,7 +82,7 @@ Bề mặt công khai trong [`kgl/__init__.py`](../src/kgl/__init__.py) gồm `S
 
 - Một kernel và một worker xử lý mỗi lần một lượt. Proxy từ chối lượt inference đồng thời với HTTP 503.
 - Backend Transformers trả số token thực trong JSON và trong SSE khi bật `stream_options.include_usage`.
-- WebSocket client tự viết: không hỗ trợ HTTP proxy, nén permessage-deflate. Nếu cần, thay `ws.py` bằng thư viện `websockets` (giao diện `send/recv/ping/close` đủ nhỏ để thay).
+- WebSocket client tự viết: không hỗ trợ HTTP proxy, nén permessage-deflate.
 - `container_uptime_s` là ước lượng từ `/proc` của container; không phải số liệu chính thức của Kaggle.
 - Chưa có checkpoint/resume, `.ipynb`, MCP.
 

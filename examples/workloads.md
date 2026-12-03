@@ -1,6 +1,6 @@
 # Running other workloads
 
-Start a Kaggle GPU notebook and run `kgl connect` locally. The examples below need the checkpoint files on the VM. Enable notebook internet for Hub IDs, or substitute the full VM path of an attached checkpoint. These recipes have been checked against the CLI and model cards. GPU acceptance results for Qwen are in [the test report](../docs/reports/2026-11-19-v2.md).
+Start a Kaggle GPU notebook and run `kgl connect` locally. The examples below need the checkpoint files on the VM. Enable notebook internet for Hub IDs, or substitute the full VM path of an attached checkpoint. These recipes have been checked against the CLI and model cards.
 
 ## Serve another text chat model
 
@@ -14,7 +14,7 @@ kgl serve status
 kgl infer 'Name one ocean.' --max-tokens 16 --temperature 0
 ```
 
-Check the model ID and CUDA device in status. To build a demo UI, run the frontend on your machine and have its local application backend call the [chat proxy](../README.md#call-the-model-from-an-application). Stop the worker with `kgl serve stop` before switching workloads.
+Check the model ID and CUDA device in status. To build a demo UI, run the frontend on your machine and have its local application backend call the [chat proxy](../README.md#serve-a-language-model). Stop the worker with `kgl serve stop` before switching workloads.
 
 ## Classify an image on the notebook
 

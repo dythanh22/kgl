@@ -7,3 +7,8 @@ build/
 .env.*
 !.env.example
 .pytest_cache/
+
+# Local planning, acceptance records and workstation instructions
+/docs/plans/
+/docs/reports/
+/AGENTS.md
