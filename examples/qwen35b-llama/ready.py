@@ -6,11 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 
-from kgl import KglError, Settings, StartRequest
-from kgl.client.model_fetch import INSTALL_DIR, read_preset
+from kgl import KglError, Settings, StartRequest, read_preset
 
 HERE = Path(__file__).resolve().parent
 PRESET = HERE / "qwen3.8-35b-a3b.json"
+INSTALL_DIR = "/tmp/kgl/llama"
 
 
 class QwenError(KglError):

@@ -137,6 +137,122 @@ with Launcher(sys.argv[1], None).lock():
                 self.launcher.execute(action, "owner/book")
         self.assertFalse(self.app.mock_calls)
 
+    def test_create_504_sets_create_uncertain_and_blocks_duplicate_start(self):
+        class Fake504(Exception):
+            response = type("R", (), {"status_code": 504})()
+
+        class FakeKernelsClient:
+            def get_kernel(self, req):
+                meta = type("M", (), {
+                    "enable_gpu": True, "ref": "owner/book", "kernel_type": "notebook",
+                    "language": "python", "enable_internet": True, "machine_shape": "NvidiaTeslaT4",
+                    "docker_image": None,
+                })()
+                return type("Resp", (), {"metadata": meta})()
+
+            def create_kernel_session(self, req):
+                raise Fake504("504 Gateway Timeout")
+
+        class FakeClient:
+            def __enter__(self):
+                self.kernels = type("K", (), {"kernels_api_client": FakeKernelsClient()})()
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        from kgl.desktop import KaggleSessions
+        launcher = Launcher(self.home, self.app, kaggle=KaggleSessions(client_factory=FakeClient))
+        with self.assertRaises(LaunchError):
+            launcher.execute("start", "owner/book")
+        rec = launcher.read()
+        self.assertEqual((rec.phase, rec.error_code), ("unknown", "create_uncertain"))
+        with self.assertRaises(LaunchError):
+            launcher.execute("start", "other/book")
+
+    def test_recover_legacy_qwen_schema_1_record(self):
+        self.launcher.path.write_text(json.dumps({
+            "schema": 1,
+            "notebook": "owner/qwen",
+            "run": "legacy-run",
+            "source": "attached",
+            "phase": "proxy",
+            "kernel": "k1",
+            "revision": "r1",
+            "worker": "w1",
+            "owned_worker": "w1",
+            "proxy_pid": 99999,
+            "proxy_birth": "1234",
+            "proxy_owned": True,
+        }))
+        status = self.launcher.status()
+        self.assertEqual(status.phase, "unknown")
+        self.assertEqual(status.error_code, "interrupted_proxy")
+        self.assertEqual(status.owned_worker, "w1")
+
+    def test_cancel_without_operation_or_with_active_op_and_dead_url_stays_unconfirmed(self):
+        from kgl.desktop import KaggleSessions, Record
+
+        class FakeKernels:
+            def cancel_kernel_session(self, req):
+                return type("Resp", (), {"error_message": ""})()
+
+        class FakeOps:
+            def __init__(self, done):
+                self.done = done
+                self.calls = 0
+
+            def get_operation(self, req):
+                self.calls += 1
+                return {"done": self.done, "error": {"code": 1} if self.done else None}
+
+        # Case 1: session_id=42 only (missing both operation and URL) -> cancel_unconfirmed, record preserved
+        ops1 = FakeOps(done=False)
+
+        class FakeClient1:
+            def __enter__(self):
+                self.kernels = type("K", (), {"kernels_api_client": FakeKernels()})()
+                self.common = type("C", (), {"operations_client": ops1})()
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        launcher1 = Launcher(self.home, self.app, kaggle=KaggleSessions(client_factory=FakeClient1))
+        launcher1.save(Record(notebook="owner/book", run="r1", source="created",
+                              phase="unknown", operation="", session_id=42))
+        with self.assertRaises(LaunchError):
+            launcher1.execute("end-session")
+        rec1 = launcher1.read()
+        self.assertEqual((rec1.phase, rec1.error_code, rec1.session_id), ("unknown", "cancel_unconfirmed", 42))
+
+        # Case 2: session_id=42 + operation + unreachable URL while operation is still not done -> cancel_unconfirmed
+        ops2 = FakeOps(done=False)
+
+        class FakeClient2:
+            def __enter__(self):
+                self.kernels = type("K", (), {"kernels_api_client": FakeKernels()})()
+                self.common = type("C", (), {"operations_client": ops2})()
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        kaggle2 = KaggleSessions(client_factory=FakeClient2)
+        orig_cancel = kaggle2.cancel
+        kaggle2.cancel = lambda sid, op="", url="": orig_cancel(sid, op, url, timeout=0.15)
+        launcher2 = Launcher(self.home, self.app, kaggle=kaggle2)
+        launcher2.sessions.save(Session("http://127.0.0.1:1/?token=dead", "k1"))
+        s = launcher2.sessions.load()
+        launcher2.save(Record(notebook="owner/book", run="r2", source="created",
+                              phase="ready", operation="ops/42", session_id=42,
+                              kernel=s.kernel_id, revision=s.revision))
+        with self.assertRaises(LaunchError):
+            launcher2.execute("end-session")
+        rec2 = launcher2.read()
+        self.assertEqual((rec2.phase, rec2.error_code, rec2.session_id), ("unknown", "cancel_unconfirmed", 42))
+        self.assertGreaterEqual(ops2.calls, 1)
+
     def test_notebook_url_saved_config_and_auto_session_lifecycle(self):
         self.assertEqual(parse_notebook("https://www.kaggle.com/code/Owner_1/Test-KGL/edit?x=1"), "owner_1/test-kgl")
         self.assertEqual(parse_notebook("kaggle.com/kernels/owner/book/"), "owner/book")

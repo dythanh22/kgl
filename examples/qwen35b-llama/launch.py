@@ -11,8 +11,7 @@ import subprocess
 import sys
 import threading
 
-from kgl import KglError, Runtime, SessionStore, Settings, start_worker, stop_worker
-from kgl.client.model_fetch import read_preset
+from kgl import KglError, Runtime, SessionStore, Settings, read_preset, start_worker, stop_worker
 from kgl.desktop import KaggleSessions, LaunchError, Launcher
 
 import proxy
@@ -186,7 +185,6 @@ def install_desktop_entry(apps_dir: Path | None = None, *, python_exe: str | Non
                           gtk_python: str = "/usr/bin/python3",
                           base_home: Path | None = None) -> Path:
     here = Path(__file__).resolve().parent
-    repo_root = here.parents[1]
     icon = here / "kgl-desktop.svg"
     backend_exe = str(Path(python_exe or sys.executable).resolve())
     if not Path(gtk_python).is_file() or not os.access(gtk_python, os.X_OK):
@@ -204,7 +202,7 @@ def install_desktop_entry(apps_dir: Path | None = None, *, python_exe: str | Non
         "Name=KGL Desktop",
         "Comment=Khởi chạy Qwen 35B trên Kaggle GPU và mở hội thoại local",
         f"Exec={exec_line}",
-        f"Path={repo_root}",
+        f"Path={here}",
         f"Icon={icon}",
         "Terminal=false",
         "Categories=Development;",

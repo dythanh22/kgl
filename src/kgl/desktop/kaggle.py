@@ -116,9 +116,13 @@ class KaggleSessions:
             try:
                 op = kclient.create_kernel_session(creq)
             except Exception as exc:
-                fallback = ("create_rejected", "Kaggle rejected the session creation request.") if getattr(
-                    exc, "response", None) is not None else (
-                    "create_uncertain", "Lost response while requesting GPU session. Check Kaggle before retrying.")
+                resp = getattr(exc, "response", None)
+                status = getattr(resp, "status_code", None)
+                if resp is not None and (status is None or status < 500):
+                    fallback = ("create_rejected", "Kaggle rejected the session creation request.")
+                else:
+                    fallback = ("create_uncertain",
+                                "Lost response or server timeout while requesting GPU session. Check Kaggle before retrying.")
                 raise _classify_sdk_error(exc, *fallback) from None
             return self._extract_operation(op)
 
@@ -201,16 +205,19 @@ class KaggleSessions:
                 raise _classify_sdk_error(exc, "cancel_unconfirmed", "Could not confirm GPU session cancellation on Kaggle.") from None
             if getattr(resp, "error_message", ""):
                 raise KaggleAdapterError("cancel_unconfirmed", "Kaggle reported an error while cancelling the GPU session.")
+            if not op_name:
+                raise KaggleAdapterError(
+                    "cancel_unconfirmed",
+                    "Cancellation requested, but VM shutdown cannot be confirmed without a Kaggle operation handle.",
+                )
             while time.monotonic() < deadline:
-                op_stopped = not op_name
-                if op_name:
-                    try:
-                        oreq = _req(_OPS_TYPES, "GetOperationRequest", name=op_name)
-                        op = oclient.get_operation(oreq)
-                        raw = op.__class__.to_dict(op) if hasattr(op, "to_dict") else dict(op)
-                        op_stopped = bool(raw.get("done") and raw.get("error"))
-                    except Exception:
-                        op_stopped = False
+                try:
+                    oreq = _req(_OPS_TYPES, "GetOperationRequest", name=op_name)
+                    op = oclient.get_operation(oreq)
+                    raw = op.__class__.to_dict(op) if hasattr(op, "to_dict") else dict(op)
+                    op_stopped = bool(raw.get("done") and raw.get("error"))
+                except Exception:
+                    op_stopped = False
                 jupyter_stopped = True
                 if session_url:
                     try:

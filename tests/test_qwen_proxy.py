@@ -125,6 +125,88 @@ class QwenProxyTests(unittest.TestCase):
                 proxy.manage(Path("/new"), self.worker, previous)
             send.assert_not_called()
 
+    def test_proxy_cmdline_detection_supports_module_and_console_script_and_rejects_foreign(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cwd = Path(temporary)
+            static = (cwd / "ui").resolve()
+            static.mkdir()
+            valid_script = cwd / "kgl"
+            valid_script.write_text("#!/usr/bin/env python3\nfrom kgl.cli import main\nmain()\n")
+            fake_script = cwd / "fake" / "kgl"
+            fake_script.parent.mkdir()
+            fake_script.write_text("#!/bin/sh\necho not kgl\n")
+
+            self.assertEqual(
+                proxy._parse_proxy_static_arg(["/usr/bin/python3", "-m", "kgl", "serve", "proxy", "--static", "ui"], cwd),
+                static,
+            )
+            self.assertEqual(
+                proxy._parse_proxy_static_arg([str(valid_script), "serve", "proxy", "--static", str(static)], cwd),
+                static,
+            )
+            self.assertEqual(
+                proxy._parse_proxy_static_arg(
+                    [sys.executable, str(valid_script), "serve", "proxy", "--listen", "127.0.0.1:8001", "--static", "ui"],
+                    cwd,
+                ),
+                static,
+            )
+            # Forged script named `kgl` without kgl.cli entry point must be rejected
+            self.assertIsNone(
+                proxy._parse_proxy_static_arg([str(fake_script), "serve", "proxy", "--static", str(static)], cwd)
+            )
+            self.assertIsNone(proxy._parse_proxy_static_arg(["/usr/bin/python3", "-m", "http.server", "8001"], cwd))
+
+    def test_forged_argv_different_executable_same_uid_is_rejected_and_stays_alive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ui = root / "ui"
+            ui.mkdir()
+            # Start a real same-UID listener with a different executable (/usr/bin/python3 or socket)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                sock.listen()
+                addr = sock.getsockname()
+                fake_proc = root / "proc" / str(os.getpid())
+                fake_proc.mkdir(parents=True)
+                (fake_proc / "cmdline").write_bytes(
+                    b"\0".join([b"/bin/sh", b"-m", b"kgl", b"serve", b"proxy", b"--static", str(ui).encode()]) + b"\0"
+                )
+                (fake_proc / "cwd").symlink_to(root)
+                (fake_proc / "exe").symlink_to("/bin/sh")
+                (fake_proc / "environ").write_bytes(f"KGL_HOME={root}\0".encode())
+
+                orig_path = proxy.Path
+
+                def patched_path(arg):
+                    if arg == "/proc":
+                        return root / "proc"
+                    return orig_path(arg)
+
+                with patch.object(proxy, "PORT", addr[1]), \
+                        patch.object(proxy, "Path", side_effect=patched_path), \
+                        patch.dict("os.environ", {"QWEN_STATIC_DIR": str(ui)}), \
+                        patch.object(proxy.signal, "pidfd_send_signal") as send:
+                    with self.assertRaisesRegex(proxy.ProxyPortConflictError, "another application"):
+                        proxy.manage(root, self.worker)
+                    send.assert_not_called()
+                # Listener must still be alive and accepting connections
+                with socket.create_connection(addr, 1):
+                    pass
+
+    def test_stop_owned_rejects_pid_reuse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            with patch.object(proxy, "listener", return_value=os.getpid()), \
+                    patch.object(proxy, "open_pidfd", return_value=42), \
+                    patch.object(proxy.os, "close"), \
+                    patch.object(proxy, "check_owner"), \
+                    patch.object(proxy, "process_birth", return_value="999999"), \
+                    patch.object(proxy.signal, "pidfd_send_signal") as send:
+                with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                    proxy.stop_owned(home, os.getpid(), "111111")
+                send.assert_not_called()
+
     def test_stop_owned_verifies_birth_before_signalling(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "listener", return_value=os.getpid()), \
                 patch.object(proxy, "check_owner"), patch.object(proxy.signal, "pidfd_send_signal") as send:

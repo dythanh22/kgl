@@ -15,13 +15,62 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from kgl import KglError, SessionStore, Settings
-from kgl.client.model_fetch import read_preset
+from kgl import KglError, SessionStore, Settings, read_preset
 from ready import PRESET
 
 STATIC = Path(__file__).resolve().parents[1] / "chat-demo"
 PORT = 8001
 URL = f"http://127.0.0.1:{PORT}"
+
+
+def resolve_static(static: Path | str | None = None) -> Path:
+    raw = static or os.environ.get("QWEN_STATIC_DIR")
+    if raw:
+        return Path(raw).expanduser().resolve()
+    if STATIC.is_dir():
+        return STATIC.resolve()
+    raise RuntimeError("Web Chat directory not found. Pass --static DIR or set QWEN_STATIC_DIR.")
+
+
+def _is_kgl_console_script(candidate: str, cwd: Path) -> bool:
+    try:
+        path = (cwd / candidate).resolve(strict=True)
+        return path.is_file() and path.name == "kgl" and "kgl.cli" in path.read_text(encoding="utf-8", errors="ignore")[:512]
+    except OSError:
+        return False
+
+
+def _parse_proxy_static_arg(args: list[str], cwd: Path, *, check_script: bool = True) -> Path | None:
+    """Return the resolved --static path if argv invokes `kgl serve proxy`."""
+    if len(args) >= 6 and args[1:5] == ["-m", "kgl", "serve", "proxy"]:
+        tail = args[5:]
+    elif len(args) >= 4 and Path(args[0]).name == "kgl" and args[1:3] == ["serve", "proxy"]:
+        if check_script and not _is_kgl_console_script(args[0], cwd):
+            return None
+        tail = args[3:]
+    elif len(args) >= 5 and Path(args[1]).name == "kgl" and args[2:4] == ["serve", "proxy"]:
+        if check_script and not _is_kgl_console_script(args[1], cwd):
+            return None
+        tail = args[4:]
+    else:
+        return None
+    static_val = None
+    i = 0
+    while i < len(tail):
+        flag = tail[i]
+        if flag == "--static" and i + 1 < len(tail):
+            static_val = tail[i + 1]
+            i += 2
+        elif flag.startswith("--static="):
+            static_val = flag.split("=", 1)[1]
+            i += 1
+        elif flag == "--listen" and i + 1 < len(tail):
+            i += 2
+        elif flag.startswith("--listen="):
+            i += 1
+        else:
+            return None
+    return (cwd / static_val).resolve() if static_val else None
 
 
 class ProxyPortConflictError(RuntimeError):
@@ -55,10 +104,12 @@ def check_owner(pid, home, from_home=None):
     proc = Path("/proc") / str(pid)
     args = (proc / "cmdline").read_bytes().rstrip(b"\0").decode().split("\0")
     cwd = (proc / "cwd").resolve(strict=True)
-    if (proc.stat().st_uid != os.getuid() or not (proc / "exe").samefile(sys.executable)
-            or len(args) != 7 or args[1:6] != ["-m", "kgl", "serve", "proxy", "--static"]
-            or (cwd / args[6]).resolve() != STATIC):
-        raise ProxyPortConflictError(f"Port 8001 belongs to another application (PID {pid})")
+    expected_static = resolve_static()
+    actual_static = _parse_proxy_static_arg(args, cwd)
+    if (proc.stat().st_uid != os.getuid()
+            or not (proc / "exe").samefile(sys.executable)
+            or actual_static is None or actual_static != expected_static):
+        raise ProxyPortConflictError(f"Port {PORT} belongs to another application (PID {pid})")
     env = dict(entry.split(b"=", 1) for entry in (proc / "environ").read_bytes().split(b"\0") if entry)
     owner_home = cwd / os.fsdecode(env.get(b"KGL_HOME") or Path.home() / ".config/kgl")
     owner_home = owner_home.resolve()
@@ -137,8 +188,10 @@ def manage(home, worker, from_home=None, *, replace_only=None, env=None):
         target_ready(worker, **extra)
 
     with (home / "qwen-proxy.log").open("ab") as log:
-        child = subprocess.Popen([sys.executable, "-m", "kgl", "serve", "proxy",
-                                  "--static", str(STATIC)], stdin=subprocess.DEVNULL,
+        cmd = [sys.executable, "-m", "kgl", "serve", "proxy", "--static", str(resolve_static())]
+        if PORT != 8001:
+            cmd.extend(["--listen", f"127.0.0.1:{PORT}"])
+        child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=log, start_new_session=True, **extra)
     try:
         for _ in range(50):
@@ -187,7 +240,10 @@ def stop_owned(home, pid, birth):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--from-home", type=Path, help="previous KGL_HOME for a disconnected proxy on port 8001")
+    parser.add_argument("--static", type=Path, help="explicit path to the Web Chat static directory")
     args = parser.parse_args()
+    if args.static:
+        os.environ["QWEN_STATIC_DIR"] = str(args.static.expanduser().resolve())
     home = Settings.from_env().home.resolve()
     from_home = args.from_home.expanduser().resolve() if args.from_home else None
     if from_home == home:
