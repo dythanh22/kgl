@@ -1,16 +1,6 @@
 # Thiết kế và kế hoạch triển khai KGL Desktop
 
-**Thiết kế đề xuất, cập nhật ngày 27/11/2026.** Dùng Python cho bộ điều phối và Tkinter/ttk cho cửa sổ khởi chạy đầu tiên trên Linux. Người dùng chọn notebook đã chuẩn bị, bấm **Chạy Qwen**, xem tiến độ rồi mở chat ở cùng địa chỉ local quen thuộc. Bản đầu chạy từ checkout bằng môi trường Python của người dùng. Mốc đầu tiên cần chứng minh tài khoản Kaggle có thể đi từ notebook đang tắt tới phiên Jupyter dùng được và giải phóng đúng phiên.
-
-## Căn cứ chọn công nghệ
-
-| Tiêu chí | Python + ttk | Rust + Tauri |
-|---|---|---|
-| Kết nối Kaggle và vận hành Qwen | Dùng SDK Python tùy chọn và gọi lại luồng KGL bằng đúng interpreter. | Có thể đóng gói KGL Python làm tiến trình phụ. Phải quản lý thêm giao tiếp, phiên bản và binary theo nền tảng. Viết lại luồng vận hành bằng Rust sẽ tạo thêm một triển khai cần kiểm thử. |
-| Trải nghiệm desktop | Phù hợp cho màn hình chọn notebook, theo dõi tiến độ, mở chat và dừng phiên. Chat tiếp tục dùng trình duyệt hiện có. | Đáng xem xét nếu chat phải nằm trong cửa sổ WebView của ứng dụng, hoặc cần installer và tích hợp hệ điều hành trên nhiều nền tảng. |
-| Hiệu năng và tính di động | Phần chờ chính nằm ở cấp máy, đọc GGUF, nạp model và mạng. Inference do llama.cpp trên Kaggle đảm nhiệm. | Cần đo bottleneck cục bộ trước khi chọn Rust để tăng tốc. Đổi ngôn ngữ của cửa sổ vẫn để lại việc thay cơ chế quản lý proxy trên từng hệ điều hành. |
-
-KGL hỗ trợ Python từ 3.10, CLI lõi dùng thư viện chuẩn. Trong bản kiểm tra, myenv chạy Python 3.12.16 và nạp được Tcl 8.6.15 qua tkinter. SDK Kaggle chưa có trong myenv. Khi triển khai, kiểm tra cửa sổ ttk trên desktop đích, chọn phiên bản SDK phát hành thực sự có API cần dùng và khai báo nó ở phần phụ thuộc tùy chọn. Tkinter phụ thuộc bản phân phối Python. [Manifest KGL](../pyproject.toml) · [Tkinter](https://docs.python.org/3/library/tkinter.html) · [Đóng gói sidecar trong Tauri](https://v2.tauri.app/develop/sidecar/)
+**KGL Desktop dùng Python + GTK 4 trên Linux.** Người dùng chọn notebook đã chuẩn bị, bấm **Chạy Qwen**, theo dõi tiến độ rồi mở chat ở địa chỉ local. Cửa sổ chạy bằng Python hệ thống và gọi bộ điều phối bằng Python của môi trường KGL. [Hướng dẫn sử dụng](../examples/qwen35b-llama/QWEN35B-KAGGLE.md#launcher-desktop-trên-linux)
 
 ## Phạm vi và giao diện bản đầu
 
@@ -35,14 +25,14 @@ Một tài khoản, một notebook người dùng có quyền chạy, một pres
 | Tích hợp Kaggle | Nhận notebook và yêu cầu GPU, gọi SDK, trả operation ID, session ID và thông tin kết nối khi có. Chuẩn hóa lỗi xác thực, quota, hết thời gian và kết quả thiếu URL. Bao riêng phần phụ thuộc vào schema của SDK. |
 | Bộ điều phối Python | Là nơi duy nhất quyết định tạo, dùng lại, hủy hay phục hồi. Nhận yêu cầu chạy/dừng và phát sự kiện gồm bước, trạng thái và thông báo đã lọc. CLI thử nghiệm và cửa sổ desktop gọi chung luồng này. |
 | KGL và ví dụ Qwen | Giao URL cho luồng connect qua stdin. CLI và launcher dùng chung hàm chuẩn bị Qwen, quản lý proxy và preset trong checkout. UI nhận sự kiện có cấu trúc từ các hàm này. Điều kiện sẵn sàng dựa trên health đúng instance. |
-| Cửa sổ ttk | Nhận input, hiển thị sự kiện và chuyển thao tác tới bộ điều phối. Chạy công việc mạng/tiến trình ở luồng nền, cập nhật widget trên luồng UI bằng queue và after. Nút Hủy chuyển yêu cầu tới tiến trình đang sở hữu thao tác. |
+| Cửa sổ GTK 4 | Nhận nhập liệu, hiển thị sự kiện và gọi bộ điều phối qua tiến trình con. Cập nhật widget qua `GLib.idle_add`. Nút Hủy gửi tín hiệu tới tiến trình backend đang thực hiện thao tác. |
 
 KGL đã có kiểm tra phiên khi ghi session, xác minh checksum, kiểm đúng cặp GPU và kiểm chủ sở hữu cổng trước khi bàn giao proxy. Các luồng đó là nguồn xử lý dùng chung. Bản wheel hiện khai báo package data cho snippets, còn script Qwen và tài sản chat ở examples. Mốc phát hành độc lập phải có chiến lược đóng gói và bài test chạy ngoài thư mục repo. [SessionStore](../src/kgl/core/state.py) · [Chuẩn bị Qwen](../examples/qwen35b-llama/ready.py) · [Quản lý proxy](../examples/qwen35b-llama/proxy.py) · [Cấu hình gói](../pyproject.toml)
 
 ### Bố trí mã đề xuất cho M1–M3
 
-- Đặt adapter SDK và bộ điều phối chung tại `src/kgl/desktop/kaggle.py` và `src/kgl/desktop/launcher.py`. Bộ điều phối nhận các thao tác chuẩn bị/kiểm/dừng ứng dụng qua tham số. CLI lõi không import Tk, SDK hay ví dụ Qwen khi khởi động.
-- Giữ phần ghép riêng cho Qwen cạnh preset. Hai entry point dự kiến từ checkout là `python examples/qwen35b-llama/launch.py` cho CLI và `python examples/qwen35b-llama/desktop.py` cho ttk. Cả hai dùng cùng bộ điều phối và cùng hàm Qwen. Thư mục có dấu gạch nối là thư mục script; `from ready import PRESET` hiện tìm module cùng thư mục khi chạy script theo đường dẫn. Tài sản được định vị từ `__file__` để hỗ trợ gọi script từ thư mục làm việc khác.
+- Đặt adapter SDK và bộ điều phối chung tại `src/kgl/desktop/kaggle.py` và `src/kgl/desktop/launcher.py`. Bộ điều phối nhận các thao tác chuẩn bị/kiểm/dừng ứng dụng qua tham số. CLI lõi có thể khởi động độc lập với GTK, SDK và ví dụ Qwen.
+- Các điểm vào từ checkout là `python examples/qwen35b-llama/launch.py` cho CLI và `/usr/bin/python3 examples/qwen35b-llama/gtk_desktop.py` cho cửa sổ GTK 4. Cả hai dùng cùng bộ điều phối. Script tìm tài sản theo đường dẫn `__file__`.
 - Extra đề xuất là `pip install -e '.[desktop]'` trong myenv. Distribution và tên import của adapter đều là `kagglesdk`; PyPI ghi bản 0.1.38 yêu cầu Python ≥3.11. M0 kiểm wheel và ghim bản tương thích trước khi thêm extra. Lõi vẫn hỗ trợ Python ≥3.10 và `dependencies = []`. `kagglehub` phục vụ khôi phục dataset trên VM. Ở M1, sửa thông báo quota của CLI lõi thành “CLI chưa truy vấn quota”, giữ khóa JSON hiện có. [PyPI kagglesdk](https://pypi.org/project/kagglesdk/0.1.38/) · [CLI status](../src/kgl/cli/commands/session.py)
 
 ### Hợp đồng tiến độ và lỗi của Qwen
@@ -55,7 +45,7 @@ Dùng lại đường chuẩn bị llama và ghi ServeRecord của CLI. Nếu t�
 
 ### Hợp đồng thao tác của bản đầu
 
-Các lệnh dưới đây là giao diện dự kiến của `launch.py`. Cửa sổ ttk gọi cùng các thao tác Python. Chỉ bật tạo phiên tự động sau khi M0 đạt đường cấp và thu hồi. Chế độ gắn URL dùng được độc lập.
+Các lệnh dưới đây là giao diện dự kiến của `launch.py`. Cửa sổ GTK 4 gọi cùng các thao tác Python. Chỉ bật tạo phiên tự động sau khi M0 đạt đường cấp và thu hồi. Chế độ gắn URL dùng được độc lập.
 
 | Thao tác | Điều kiện và kết quả |
 |---|---|
@@ -186,3 +176,39 @@ Các con số dưới đây là **ngân sách dự kiến theo phút một phiê
 Bàn giao mỗi mốc bằng diff có phạm vi rõ, lệnh test có thể chạy lại và kết quả đạt/trượt/chưa xác minh. M2 kiểm hồi quy các lệnh ready.py, proxy.py, connect qua stdin, lỗi cổng bị chiếm và alias của API. M3 kiểm từ cùng hồ sơ trình duyệt rằng hội thoại cũ còn mở được sau khi đổi VM. Chỉ công bố chế độ đã qua các ca tương ứng; báo riêng kết quả dọn proxy local và thu hồi GPU.
 
 Mỗi mốc có thể review độc lập. Chỉ chuyển sang tự động cấp phiên khi M0 xác minh được cả kết nối và thu hồi. Nếu M0 chỉ đạt đường nhập URL thủ công, có thể triển khai launcher ở phạm vi đó và công bố rõ thao tác người dùng cần thực hiện.
+
+---
+
+<a id="v2"></a>
+
+## Kết quả đã xác minh
+
+| Hạng mục | Thay đổi và bằng chứng đã xác minh |
+|---|---|
+| Nghiệm thu M0 Live (`kagglesdk==0.1.38`) | Với `~/.kaggle/kaggle.json`, `GetKernel` đọc đúng cấu hình notebook (`machine_shape="NvidiaTeslaT4"`, `enable_internet`, `docker_image`). `CreateKernelSession` cấp đúng `2 × Tesla T4` kèm GGUF và dataset đã gắn, trả ngay `metadata.kernelSessionId` và khi `done=True` trả `response.tokenizedJupyterUrl` kết nối thẳng qua `kgl connect --proxy-url -` (`print(2)` đạt). `CancelKernelSession` thu hồi phiên an toàn (idempotent); `GetOperation` chuyển `error` khác rỗng và cổng Jupyter đóng hẳn sau ~8 giây. `GetKernelSessionStatus` trả 404 trên notebook nháp (`current_version_number=0`) nên không dùng để đối soát phiên tương tác. `GetAcceleratorQuotaStatistics` trả `timedelta` cho hạn mức GPU tuần (`time_reserved=0` trong ca thử). [Adapter Kaggle](../src/kgl/desktop/kaggle.py) |
+| Khởi chạy 1 chạm và thu hồi tự động | Mở luồng `start` tự động từ `idle` (ghi ý định bền vững trước khi gọi API, kiểm sớm xung đột cổng `8001` trước khi xin GPU/nạp model, tự động gọi hủy phiên GPU vừa cấp nếu bước khởi tạo lỗi hoặc người dùng bấm Hủy, giữ trạng thái `unknown` khi mất phản hồi `create`). Bổ sung `end-session` xác nhận tắt GPU và khóa nút `detach` đơn thuần trên phiên tự tạo để tránh bỏ sót VM đang chạy. [Bộ điều phối](../src/kgl/desktop/launcher.py) |
+| Phân loại lỗi và cô lập môi trường | Tách lỗi pha `build` thành `build_verify` và `build_access`; chuẩn hóa `refresh` trả về cặp `(phase, error_code)` không ném ngoại lệ sai ngữ cảnh; bỏ ghi đè `os.environ["KGL_HOME"]`, truyền tường minh `env` tới mọi tiến trình con. [CLI và adapter Qwen](../examples/qwen35b-llama/launch.py) · [Chuẩn bị Qwen](../examples/qwen35b-llama/ready.py) |
+| Giao diện Control Panel, đa ngôn ngữ và tích hợp hệ thống | Nhận trực tiếp URL notebook đầy đủ (`https://www.kaggle.com/code/owner/slug`) và lưu vào `config.json` (tối đa 8 notebook gần đây + ngôn ngữ `vi`/`en`). Cửa sổ chuyển sang bảng màu Graphite đồng bộ Web Chat, có huy hiệu Quota GPU tuần bất đồng bộ, Stepper 6 bước, nút hành động ẩn/hiện theo ngữ cảnh, nút Sao chép API (`/v1`), chuyển đổi trực tiếp **Tiếng Việt ↔ English**, bộ cài biểu tượng `.desktop` chuẩn XDG (`install-desktop`/`uninstall-desktop`) và thông báo kết nối Web Chat hướng dẫn mở lại KGL Desktop. [Cửa sổ hiện tại](../examples/qwen35b-llama/gtk_desktop.py) · [Web Chat UI](../examples/chat-demo/js/ui.js) |
+
+## Kiến trúc GTK 4
+
+| Thành phần | Trách nhiệm |
+|---|---|
+| Cửa sổ GTK 4 chạy bằng `/usr/bin/python3` | Hiển thị tiếng Việt/Anh qua GTK 4 + Pango, nhận nhập liệu, hiển thị tiến trình 6 bước, mở chat và sao chép địa chỉ API. Không trực tiếp ghi file trạng thái phiên. |
+| Backend KGL chạy bằng Python của `myenv` | Tiếp tục độc quyền quản lý Kaggle SDK (`kagglesdk==0.1.38`), quota, phiên, worker, proxy, khóa `flock` và dữ liệu trong `KGL_HOME/desktop`. Bảo toàn định danh `sys.executable` mà `proxy.check_owner()` kiểm tra. |
+| Giao tiếp giữa hai bên | GTK gọi backend `launch.py` qua tiến trình con ngắn hạn bằng các lệnh và dữ liệu JSON hiện có (mở rộng phần còn thiếu cho UI). Chỉ gồm hai tiến trình giao tiếp cục bộ khi thao tác, không cần dịch vụ nền thường trực. |
+
+Nguyên tắc cốt lõi để giảm công bảo trì: **chỉ backend được quyết định và ghi trạng thái phiên**. Ví dụ, sau khi người dùng bấm “Kết thúc phiên GPU”, cửa sổ GTK chỉ phản ánh đúng kết quả backend trả về; nếu Kaggle chưa xác nhận đã dừng (`cancel_unconfirmed`), cửa sổ hiển thị nguyên tình trạng đó từ bản ghi của `launcher.py`.
+
+### Hợp đồng kỹ thuật và kiểm thử
+
+- GTK và Pango dùng font và tỷ lệ hiển thị của hệ thống. Kiểm tra dấu tiếng Việt ở nhãn, nút, dòng hướng dẫn và ô nhập khi tăng cỡ chữ.
+- **Mở rộng mỏng hợp đồng JSON trên `launch.py`, giữ nguyên tương thích CLI.** Giữ nguyên `launch.py status` (trả `Record` JSON ra `stdout`) và luồng sự kiện tiến trình JSON theo dòng qua `stderr`. Bổ sung:
+  - `launch.py ui-state`: trả trọn gói `{record, recent, lang, can_create}` trong một lần đọc cục bộ để cửa sổ mở tức thì không phải gọi nhiều tiến trình;
+  - `launch.py quota` và `launch.py set-lang --lang vi|en`;
+  - cờ `--expected-run <run_id>` trên các lệnh hành động để chống thao tác trên phiên đã thay đổi.
+- **Tín hiệu hủy hợp tác qua `SIGUSR1`.** Backend `launch.py` đăng ký `SIGUSR1` để bật `cancel_event.set()` truyền vào `Launcher.execute()`, thay vì dùng `SIGINT`/`SIGTERM` (tránh cắt ngang lúc backend đang gọi `kaggle.cancel()` thu hồi VM GPU vừa cấp và không xung đột với `stdin` một chiều của `attach`).
+- Bản dịch VI/EN nằm trong `examples/qwen35b-llama/i18n.py` và chỉ dùng thư viện chuẩn Python.
+- **Định vị Python backend rõ ràng và tuân thủ luồng GTK 4.** Cửa sổ GTK xác định đường dẫn Python backend theo thứ tự: `--backend-python` → biến môi trường `KGL_BACKEND_PYTHON` → `$CONDA_PREFIX/bin/python` → cấu hình lưu khi chạy `install-desktop` (báo lỗi rõ nếu thiếu thay vì rơi ngầm về `/usr/bin/python3`). Mọi cập nhật widget từ luồng đọc subprocess đi qua `GLib.idle_add`; đặt `application_id` / `StartupWMClass` khớp file `.desktop`; test giao diện GTK tự động `skipTest` trên CI khi thiếu `gi` hoặc thiếu display.
+
+- `install-desktop` đăng ký shortcut GTK 4 qua XDG. Kiểm tra lệnh mở trực tiếp và mục menu cùng dùng đúng Python backend. Test GTK dùng backend giả để kiểm tra dấu tiếng Việt, chuyển ngôn ngữ, gắn phiên, hủy và khôi phục.
