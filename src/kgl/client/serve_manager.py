@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from importlib.resources import files
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -24,16 +25,20 @@ log = logging.getLogger(__name__)
 def _write_gateway(path: Path) -> None:
     package = files("kgl")
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("__main__.py", "from kgl.vm.gateway import main\nmain()\n")
-        archive.writestr("kgl/__init__.py", "")
+        def write(name: str, data: bytes) -> None:
+            # ZipInfo defaults to a fixed timestamp for reproducible gateway bytes.
+            archive.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+
+        write("__main__.py", b"from kgl.vm.gateway import main\nmain()\n")
+        write("kgl/__init__.py", b"")
         for name in ("protocol.py", "backends.py"):
-            archive.writestr(f"kgl/{name}", package.joinpath(name).read_bytes())
+            write(f"kgl/{name}", package.joinpath(name).read_bytes())
         vm = package.joinpath("vm")
         for name in ("__init__.py", "gateway.py", "state.py"):
-            archive.writestr(f"kgl/vm/{name}", vm.joinpath(name).read_bytes())
+            write(f"kgl/vm/{name}", vm.joinpath(name).read_bytes())
         for item in sorted(vm.joinpath("backends").iterdir(), key=lambda resource: resource.name):
             if item.name.endswith(".py"):
-                archive.writestr(f"kgl/vm/backends/{item.name}", item.read_bytes())
+                write(f"kgl/vm/backends/{item.name}", item.read_bytes())
 
 
 class ServeManager:
@@ -56,10 +61,6 @@ class ServeManager:
             spec.validate_options(options, require_gpu)
         except ValueError as exc:
             raise ServeError(str(exc)) from exc
-        with tempfile.TemporaryDirectory() as directory:
-            gateway = Path(directory) / "serve.pyz"
-            _write_gateway(gateway)
-            upload_file(self.rt, gateway, posixpath.join(self.dir, gateway.name))
         args = ["--model", model, "--backend", backend, "--dtype", dtype,
                 "--port", str(self.port)]
         args.extend(["--request-bytes", str(self.rt.settings.request_bytes)])
@@ -68,7 +69,18 @@ class ServeManager:
         for name in sorted(options):
             value = options[name]
             args.extend([OPTIONS[name].flag, json.dumps(value, sort_keys=True) if isinstance(value, dict) else str(value)])
-        r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args)
+        with tempfile.TemporaryDirectory() as directory:
+            gateway = Path(directory) / "serve.pyz"
+            _write_gateway(gateway)
+            gateway_sha = hashlib.sha256(gateway.read_bytes()).hexdigest()
+            r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args, GATEWAY_SHA=gateway_sha)
+            if r.get("need_gateway"):
+                staged = posixpath.join(self.dir, f"serve-{gateway_sha}.pyz")
+                upload_file(self.rt, gateway, staged)
+                r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args, GATEWAY_SHA=gateway_sha)
+        if r.get("need_gateway"):
+            raise ServeError("gateway SHA-256 could not be verified after upload",
+                             code="checksum_mismatch")
         if r.get("error_code"):
             raise ServeError(str(r.get("error") or r["error_code"]), code=str(r["error_code"]))
         try:

@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ from unittest.mock import patch
 import urllib.request
 
 from kgl.core.state import ServeRecord
-from kgl.core.errors import KernelGone, KglError
+from kgl.core.errors import KernelGone, KglError, ServeError
 from kgl.client.files import download_file, upload_file
 from kgl.remote import SHELL, render
 from kgl.vm.backends import PythonBackend
@@ -60,7 +61,7 @@ class ServeTests(FakeEnvTest):
             super().tearDown()
 
     def test_start_infer_stream_and_nonstream_stop(self):
-        self.mgr.start("echo", "echo", wait=True, wait_timeout=30)
+        first = self.mgr.start("echo", "echo", wait=True, wait_timeout=30)
         r = infer_chat(self.rt, self.port, {"messages": [{"role": "user", "content": "hello world"}]})
         self.assertEqual((r.status, r.text), (200, "echo: hello world"))
         chunks = []
@@ -69,10 +70,50 @@ class ServeTests(FakeEnvTest):
         self.assertEqual(r.text, "echo: a b c")
         self.assertGreater(len(chunks), 3)
         self.assertIsNotNone(r.ttft_s)
-        # idempotent start
-        self.assertTrue(self.rt.call(__import__("kgl.remote", fromlist=["x"]).SERVE_START,
-                                     DIR=self.mgr.dir, ARGS=[])["already_running"])
+        with patch("kgl.client.serve_manager.upload_file") as upload:
+            reused = self.mgr.start("echo", "echo", wait_timeout=30)
+        upload.assert_not_called()
+        self.assertFalse(reused["started"])
+        self.assertEqual(reused["health"]["instance"], first["health"]["instance"])
         self.assertTrue(self.mgr.stop()["stopped"])
+        self.assertEqual(self.mgr.health()["state"], "down")
+
+    def test_stopped_gateway_reuses_identical_archive_and_replaces_mismatch(self):
+        first = self.mgr.start("echo", "echo", wait_timeout=30)
+        gateway = Path(self.mgr.dir) / "serve.pyz"
+        original = gateway.read_bytes()
+        self.mgr.stop()
+        with patch("zipfile.time.time", return_value=1800000000), \
+                patch("kgl.client.serve_manager.upload_file") as upload:
+            restarted = self.mgr.start("echo", "echo", wait_timeout=30)
+        upload.assert_not_called()
+        self.assertNotEqual(restarted["health"]["instance"], first["health"]["instance"])
+
+        self.mgr.stop()
+        gateway.write_bytes(b"different gateway")
+        competing = Path(self.tmp) / "competing.pyz"
+        competing.write_bytes(b"bundle from another client")
+        competing_digest = sha256(competing.read_bytes()).hexdigest()
+        competing_stage = gateway.with_name(f"serve-{competing_digest}.pyz")
+
+        def interleave_upload(rt, local, target):
+            result = upload_file(rt, local, target)
+            upload_file(rt, competing, str(competing_stage))
+            return result
+
+        with patch("kgl.client.serve_manager.upload_file", side_effect=interleave_upload) as upload:
+            self.mgr.start("echo", "echo", wait_timeout=30)
+        upload.assert_called_once()
+        self.assertNotEqual(Path(upload.call_args.args[2]), gateway)
+        self.assertEqual(gateway.read_bytes(), original)
+        self.assertEqual(competing_stage.read_bytes(), competing.read_bytes())
+
+    def test_gateway_still_missing_after_upload_reports_checksum_error(self):
+        with patch("kgl.client.serve_manager.upload_file") as upload:
+            with self.assertRaises(ServeError) as error:
+                self.mgr.start("echo", "echo", wait=False)
+        upload.assert_called_once()
+        self.assertEqual(error.exception.code, "checksum_mismatch")
         self.assertEqual(self.mgr.health()["state"], "down")
 
     def test_bad_request_reports_400(self):
