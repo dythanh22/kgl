@@ -1,4 +1,5 @@
 """Offline launcher contracts. All sessions and ownership records are synthetic."""
+from contextlib import nullcontext
 from dataclasses import replace
 import json
 import os
@@ -9,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from kgl.core.state import Session, ServeRecord
 from kgl.desktop.kaggle import KaggleAdapterError, KaggleSessions
@@ -218,6 +219,56 @@ with Launcher(sys.argv[1], None).lock():
             auto.execute("start")
         self.assertEqual((auto.read().phase, auto.read().error_code), ("unknown", "create_uncertain"))
 
+    def test_pending_allocation_past_five_minutes_and_cancel(self):
+        ops = Mock()
+        client = Mock(common=Mock(operations_client=ops))
+        sdk = KaggleSessions(client_factory=lambda: nullcontext(client))
+        op_name = "operations/create-kernel-session/42"
+        pending = {"name": op_name, "done": False}
+        ready = {"name": op_name, "done": True, "response": {"jupyterUrl": SECRET}}
+        elapsed = 0
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        ops.get_operation.side_effect = lambda req: ready if elapsed >= 420 else pending
+        with patch("kgl.desktop.kaggle.time.monotonic", side_effect=lambda: elapsed), \
+                patch("kgl.desktop.kaggle.time.sleep", side_effect=advance):
+            self.assertEqual(sdk.poll(op_name, interval=60), (42, SECRET))
+        self.assertEqual(elapsed, 420)
+        self.assertTrue(all(call.args[0].name == op_name for call in ops.get_operation.call_args_list))
+
+        cancel = threading.Event()
+
+        def pending_then_cancel(req):
+            cancel.set()
+            return pending
+
+        ops.get_operation.side_effect = pending_then_cancel
+        sdk.create = Mock(return_value=(op_name, 42, ""))
+        sdk.cancel = Mock()
+        auto = Launcher(self.home, self.app, kaggle=sdk)
+        with self.assertRaisesRegex(LaunchError, "cancelled"):
+            auto.execute("start", "owner/demo", cancel=cancel)
+        sdk.create.assert_called_once_with("owner/demo")
+        sdk.cancel.assert_called_once_with(42, op_name, "")
+        self.assertEqual(auto.read().phase, "idle")
+        self.app.connect.assert_not_called()
+
+    def test_session_logs_read_only(self):
+        stream = MagicMock()
+        stream.iter_lines.return_value = [b"data: worker allocated", b""]
+        api = Mock()
+        api.get_kernel_session_logs_stream.return_value = stream
+        client = Mock(kernels=Mock(kernels_api_client=api))
+        sdk = KaggleSessions(client_factory=lambda: nullcontext(client))
+        self.assertEqual(list(sdk.session_logs(42)), ["data: worker allocated", ""])
+        stream.__exit__.assert_called_once()
+        req = api.get_kernel_session_logs_stream.call_args.args[0]
+        self.assertEqual(req.kernel_session_id, 42)
+        api.cancel_kernel_session.assert_not_called()
+
     def test_failed_connect_missing_session_detach_and_worker_reconcile(self):
         self.app.connect.side_effect = RuntimeError("bad url")
         with self.assertRaisesRegex(LaunchError, "Jupyter URL"):
@@ -256,13 +307,25 @@ with Launcher(sys.argv[1], None).lock():
         self.assertEqual(first.home, (self.home / "desktop").resolve())
         self.assertEqual(first.home, second.home)
         apps_dir = self.home / "applications"
-        entry = launch.install_desktop_entry(apps_dir, python_exe=sys.executable)
+        entry = launch.install_desktop_entry(apps_dir, python_exe=sys.executable,
+                                             gtk_python=sys.executable, base_home=self.home)
         text = entry.read_text()
-        self.assertIn("StartupWMClass=KglDesktop", text)
+        self.assertEqual(entry.name, "io.github.dythanh22.KglDesktop.desktop")
+        self.assertNotIn("NoDisplay", text)
+        legacy = entry.with_name("kgl-desktop.desktop")
+        self.assertEqual(legacy.read_text(), text + "NoDisplay=true\n")
+        self.assertIn("StartupWMClass=io.github.dythanh22.KglDesktop", text)
+        self.assertIn("gtk_desktop.py", text)
+        self.assertIn("--backend-python", text)
+        with self.assertRaisesRegex(LaunchError, "GTK Python executable unavailable"):
+            launch.install_desktop_entry(apps_dir, gtk_python=str(self.home / "missing"), base_home=self.home)
+        self.assertEqual(entry.read_text(), text)
         self.assertIn("kgl-desktop.svg", text)
         self.assertEqual(entry.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((self.home / "desktop/backend.json").stat().st_mode & 0o777, 0o600)
         launch.uninstall_desktop_entry(apps_dir)
         self.assertFalse(entry.exists())
+        self.assertFalse(legacy.exists())
         qwen = launch.Qwen(Settings(home=self.home))
         launcher = Launcher(self.home, qwen)
         session = Session(SECRET, "kernel")
@@ -304,125 +367,205 @@ with Launcher(sys.argv[1], None).lock():
         status = json.loads(subprocess.check_output([*cmd, "status"], env=env))
         self.assertEqual(status["error_code"], "missing_input", result.stderr)
         self.assertTrue(status["kernel"])
-        subprocess.run([*cmd, "detach"], env=env, capture_output=True, check=True)
+        ui_state = json.loads(subprocess.check_output([*cmd, "ui-state"], env=env))
+        self.assertEqual((ui_state["record"]["notebook"], ui_state["recent"]), ("a/b", ["a/b"]))
+        self.assertEqual(json.loads(subprocess.check_output([*cmd, "set-lang", "--lang", "en"], env=env))["lang"], "en")
+        self.assertEqual(json.loads(subprocess.check_output([*cmd, "ui-state"], env=env))["lang"], "en")
+        bad_run = subprocess.run([*cmd, "detach", "--expected-run", "stale"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(bad_run.returncode, 0)
+        subprocess.run([*cmd, "detach", "--expected-run", status["run"]], env=env, capture_output=True, check=True)
         self.assertTrue(server.kernels)
 
 
-class TtkTests(unittest.TestCase):
-    def test_window_with_fixture(self):
+class GtkTests(unittest.TestCase):
+    def test_gtk_window_font_actions_cancel_and_recovery(self):
         try:
-            import tkinter as tk
-        except ImportError:
-            self.skipTest("tkinter unavailable")
-        try:
-            root = tk.Tk()
-        except tk.TclError:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, GLib, Gtk, Pango
+        except (ImportError, ValueError):
+            self.skipTest("GTK 4 unavailable")
+        if Gdk.Display.get_default() is None:
             self.skipTest("desktop display unavailable")
-        self.addCleanup(root.destroy)
+
         with patch.object(sys, "path", [str(EXAMPLE), *sys.path]):
-            from desktop import Window
+            import gtk_desktop
+
+        fake_backend = '''import json, os, pathlib, signal, sys, time
+state_file = pathlib.Path(os.environ["FAKE_STATE"])
+log_file = pathlib.Path(os.environ["FAKE_LOG"])
+cancelled = False
+def _on_usr1(*_):
+    global cancelled
+    cancelled = True
+if hasattr(signal, "SIGUSR1"):
+    signal.signal(signal.SIGUSR1, _on_usr1)
+
+def load():
+    if state_file.is_file():
+        return json.loads(state_file.read_text())
+    return {
+        "record": {"notebook": "owner/book", "run": "r0", "source": "", "phase": "idle",
+                   "session_id": 0, "kernel": "", "owned_worker": "", "checked": 0.0, "error_code": ""},
+        "recent": ["owner/book"], "lang": "vi", "can_create": True,
+        "quota": {"remaining_s": 46800.0, "total_s": 108000.0},
+        "mode": "normal",
+    }
+
+def save(st):
+    state_file.write_text(json.dumps(st))
+
+args = sys.argv[1:]
+log_file.open("a").write(json.dumps(args) + "\\n")
+st = load()
+act = args[0]
+if act == "ui-state":
+    print(json.dumps({k: st[k] for k in ("record", "recent", "lang", "can_create")}))
+elif act == "quota":
+    if st["mode"] == "slow-quota":
+        pid_file = pathlib.Path(os.environ["FAKE_QUOTA_PID"])
+        temp_pid = pid_file.with_name(f"quota-{os.getpid()}.tmp")
+        temp_pid.write_text(str(os.getpid()))
+        temp_pid.replace(pid_file)
+        time.sleep(30)
+    print(json.dumps({"quota": st["quota"]}))
+elif act == "set-lang":
+    st["lang"] = args[args.index("--lang") + 1]
+    save(st)
+    print(json.dumps({"lang": st["lang"]}))
+elif act == "attach":
+    secret = sys.stdin.readline().strip()
+    assert "token=" in secret
+    nb = args[args.index("--notebook") + 1]
+    print(json.dumps({"phase": "connect", "outcome": "started", "error_code": ""}), file=sys.stderr, flush=True)
+    print(json.dumps({"phase": "connect", "outcome": "done", "error_code": ""}), file=sys.stderr, flush=True)
+    st["record"].update(notebook=nb, run="run-att", source="attached", phase="ready",
+                        session_id=0, kernel="k1", owned_worker="w1", error_code="")
+    save(st)
+    print(json.dumps(st["record"]))
+elif act == "detach":
+    st["record"].update(run="", source="", phase="idle", session_id=0, kernel="", owned_worker="", error_code="")
+    save(st)
+    print(json.dumps(st["record"]))
+elif act == "start":
+    if "--expected-run" in args and args[args.index("--expected-run") + 1] != st["record"]["run"]:
+        print("The desktop session changed.", file=sys.stderr)
+        sys.exit(1)
+    for step in ("create", "connect", "worker"):
+        print(json.dumps({"phase": step, "outcome": "started", "error_code": ""}), file=sys.stderr, flush=True)
+        for _ in range(30 if st["mode"].startswith("slow") else 1):
+            if cancelled:
+                if st["mode"] == "slow-unconfirmed":
+                    st["record"].update(source="created", session_id=77, run="run-c",
+                                        phase="unknown", error_code="cancel_unconfirmed")
+                else:
+                    st["record"].update(source="", session_id=0, run="", phase="idle", error_code="cancelled")
+                save(st)
+                print(json.dumps({"phase": step, "outcome": "failed", "error_code": st["record"]["error_code"]}),
+                      file=sys.stderr, flush=True)
+                print("Cancelled", file=sys.stderr)
+                sys.exit(1)
+            time.sleep(0.02)
+        print(json.dumps({"phase": step, "outcome": "done", "error_code": ""}), file=sys.stderr, flush=True)
+    st["record"].update(notebook="owner/book", run="run-gpu", source="created", phase="ready",
+                        session_id=88, kernel="k2", owned_worker="w2", error_code="")
+    save(st)
+    print(json.dumps(st["record"]))
+elif act == "end-session":
+    st["record"].update(run="", source="", phase="idle", session_id=0, kernel="", owned_worker="", error_code="")
+    save(st)
+    print(json.dumps(st["record"]))
+'''
         with tempfile.TemporaryDirectory() as tmp:
-            window = Window(root, Launcher(Path(tmp), Mock()))
-            root.update_idletasks()
-            self.assertEqual(str(window.buttons["attach"]["state"]), "normal")
-            self.assertEqual(str(window.buttons["start"]["state"]), "disabled")
-            self.assertEqual(str(window.buttons["chat"]["state"]), "disabled")
-            def wait_for_result():
-                deadline = time.monotonic() + 4
-                while window.running and time.monotonic() < deadline:
-                    root.update()
+            root = Path(tmp)
+            script = root / "fake_launch.py"
+            script.write_text(fake_backend)
+            state_file = root / "state.json"
+            log_file = root / "calls.log"
+            quota_pid_file = root / "quota.pid"
+            env = {**os.environ, "FAKE_STATE": str(state_file), "FAKE_LOG": str(log_file),
+                   "FAKE_QUOTA_PID": str(quota_pid_file), "KGL_HOME": str(root)}
+            dialogs = []
+
+            def on_dialog(kind, body):
+                dialogs.append((kind, body))
+                return SECRET if kind == "attach" else True
+
+            runner = gtk_desktop.BackendRunner(sys.executable, script, env=env)
+            win = gtk_desktop.KglGtkWindow(runner, dialog_handler=on_dialog)
+            self.addCleanup(win.destroy)
+
+            ctx = GLib.MainContext.default()
+
+            def pump_until(predicate, timeout=5.0):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    while ctx.pending():
+                        ctx.iteration(False)
+                    if predicate():
+                        return
                     time.sleep(0.01)
-                self.assertFalse(window.running)
+                self.fail("Timed out waiting for GTK condition")
 
-            app = window.launcher.app
-            store = window.launcher.sessions
-            app.connect.side_effect = lambda url: store.save(Session(url, "fixture"))
-            def prepare(session, phase, recorded):
-                phase("worker")
-                session.serve = ServeRecord(8000, "model", "llama", instance="instance")
-                store.save(session, expected=session)
-                recorded(session, {"started": True, "instance": "instance"})
+            # v2-M1: Vietnamese diacritics & scaled Pango layout have zero unknown glyphs or clipping.
+            pctx = win.status_lbl.get_pango_context()
+            for size_pt in (10, 15):
+                layout = Pango.Layout.new(pctx)
+                layout.set_font_description(Pango.FontDescription.from_string(f"Sans {size_pt}"))
+                layout.set_text("Chạy Qwen · Chưa có phiên chạy · Kết thúc phiên GPU · ă ư ế ộ ỵ", -1)
+                self.assertEqual(layout.get_unknown_glyphs_count(), 0)
+                ink, logical = layout.get_pixel_extents()
+                self.assertGreaterEqual(logical.height, ink.height)
 
-            app.prepare.side_effect = prepare
-            app.proxy.return_value = ("reused", 123, "567")
-            window.slug.set("owner/book")
-            with patch("desktop.simpledialog.askstring", return_value=SECRET):
-                window.buttons["attach"].invoke()
-            self.assertEqual(str(window.buttons["start"]["state"]), "disabled")
-            wait_for_result()
-            self.assertEqual(str(window.buttons["chat"]["state"]), "normal")
-            with patch("desktop.webbrowser.open") as opened:
-                window.buttons["chat"].invoke()
-                opened.assert_called_once_with("http://127.0.0.1:8001/")
-            with patch("desktop.messagebox.askyesno", return_value=False) as confirm:
-                window.buttons["detach"].invoke()
-                self.assertIn("Dừng worker", confirm.call_args.args[1])
-            window.running = True
-            window.cancellable = True
-            with patch("desktop.messagebox.askyesno", return_value=True) as ask, \
-                    patch("desktop.messagebox.showinfo") as info:
-                window.close()
-                self.assertTrue(window.cancel.is_set())
-                window.close()
-                ask.assert_called_once()
-                info.assert_called_once()
-            window.running = False
-            window.cancel.clear()
-            app.refresh.return_value = "busy"
-            window.buttons["refresh"].invoke()
-            wait_for_result()
-            self.assertEqual(window.record.phase, "busy")
-            self.assertEqual(str(window.buttons["chat"]["state"]), "disabled")
-            with patch("desktop.messagebox.askyesno", return_value=True):
-                window.buttons["detach"].invoke()
-            wait_for_result()
-            self.assertEqual(window.record.phase, "idle")
-            self.assertEqual(window.slug.get(), "owner/book")
+            # v2-M2: Async quota + instant VI/EN switch persisted across reopen + attach vs created buttons.
+            pump_until(lambda: win.quota_box.get_visible())
+            self.assertEqual(win.quota_lbl.get_text(), "GPU tuần: còn 13h 00p / 30h")
+            win.lang_btn.emit("clicked")
+            self.assertEqual(win.lang, "en")
+            self.assertEqual(win.quota_lbl.get_text(), "Weekly GPU: 13h 00m / 30h left")
+            pump_until(lambda: state_file.is_file() and json.loads(state_file.read_text())["lang"] == "en")
+            reopened = gtk_desktop.KglGtkWindow(runner, dialog_handler=on_dialog)
+            self.assertEqual(reopened.lang, "en")
+            reopened.destroy()
+            win.lang_btn.emit("clicked")
+            self.assertEqual(win.lang, "vi")
 
-            # Verify 1-click auto-create, quota badge, contextual buttons, and end-session UI controls.
-            kaggle = Mock()
-            kaggle.create.return_value = ("operations/create-kernel-session/99", 99, SECRET)
-            kaggle.quota.return_value = {"remaining_s": 46800.0, "total_s": 108000.0}
-            window.launcher.kaggle = kaggle
-            window.launcher.can_create = True
-            window.controls()
-            self.assertEqual(str(window.buttons["start"]["state"]), "normal")
-            self.assertEqual(window.buttons["start"].winfo_manager(), "grid")
-            self.assertEqual(window.buttons["end-session"].winfo_manager(), "")
-            window.slug.set("invalid-without-owner")
-            window.buttons["start"].invoke()
-            self.assertFalse(window.running)
-            window.slug.set("https://www.kaggle.com/code/Owner/Book/")
-            window.buttons["start"].invoke()
-            wait_for_result()
-            self.assertEqual(window.slug.get(), "owner/book")
-            self.assertEqual(window.record.phase, "ready")
-            self.assertEqual(window.quota_var.get(), "GPU tuần: còn 13h 00p / 30h")
-            self.assertEqual(str(window.buttons["end-session"]["state"]), "normal")
-            self.assertEqual(window.buttons["end-session"].winfo_manager(), "grid")
-            self.assertEqual(window.buttons["detach"].winfo_manager(), "")
-            self.assertEqual(str(window.buttons["detach"]["state"]), "disabled")
-            window.copy_api()
-            self.assertEqual(root.clipboard_get(), "http://127.0.0.1:8001/v1")
-            with patch("desktop.messagebox.askyesno", return_value=True):
-                window.buttons["end-session"].invoke()
-            wait_for_result()
-            kaggle.cancel.assert_called_once()
-            self.assertEqual((window.record.phase, window.slug.get()), ("idle", "owner/book"))
+            # Manual attach passes secret via stdin (never argv) and exposes Detach (not End GPU Session).
+            win.buttons["attach"].emit("clicked")
+            pump_until(lambda: not win.running)
+            self.assertNotIn("fixture-secret", log_file.read_text())
+            self.assertTrue(win.buttons["detach"].get_visible())
+            self.assertFalse(win.buttons["end-session"].get_visible())
+            win.buttons["detach"].emit("clicked")
+            pump_until(lambda: not win.running and win.record["phase"] == "idle")
 
-            # Verify resolved font never falls back to X11 'fixed' and VI <-> EN switch updates live.
-            import tkinter.font as tkf
-            self.assertNotEqual(tkf.Font(root=root, family=window.font_family, size=10).actual("family"), "fixed")
-            window.lang_btn.invoke()
-            self.assertEqual(window.lang, "en")
-            self.assertEqual(window.launcher.saved_language(), "en")
-            self.assertIn("Start Qwen", str(window.buttons["start"]["text"]))
-            self.assertEqual(window.quota_var.get(), "Weekly GPU: 13h 00m / 30h left")
-            self.assertIn("No active session", window.message.get())
-            self.assertNotEqual(tkf.Font(root=root, family=window.font_family, size=10).actual("family"), "fixed")
-            window.lang_btn.invoke()
-            self.assertEqual(window.lang, "vi")
-            self.assertIn("Chạy Qwen", str(window.buttons["start"]["text"]))
+            # v2-M3: Cooperative SIGUSR1 cancel on window close-request, plus cancel_unconfirmed state.
+            st = json.loads(state_file.read_text())
+            st["mode"] = "slow-unconfirmed"
+            state_file.write_text(json.dumps(st))
+            win.buttons["start"].emit("clicked")
+            pump_until(lambda: win.running and win.stepper.get_visible() and win.current in ("create", "connect", "worker"))
+            self.assertTrue(win._on_close_request())  # Triggers cancel_and_wait -> SIGUSR1
+            self.assertTrue(win.cancel_sent)
+            pump_until(lambda: not win.running)
+            self.assertEqual((win.record["phase"], win.record["error_code"]), ("unknown", "cancel_unconfirmed"))
+            self.assertTrue(win.buttons["end-session"].get_visible())
+            self.assertFalse(win.buttons["detach"].get_visible())
+            win.buttons["end-session"].emit("clicked")
+            pump_until(lambda: not win.running and win.record["phase"] == "idle")
+            st = json.loads(state_file.read_text())
+            st["mode"] = "slow-quota"
+            state_file.write_text(json.dumps(st))
+            runner.fetch_quota_async(lambda _: self.fail("Quota callback ran after close"))
+            pump_until(quota_pid_file.is_file)
+            quota_pid = int(quota_pid_file.read_text())
+            win.present()
+            pump_until(win.get_mapped)
+            win.close()
+            pump_until(lambda: not win.get_mapped())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(quota_pid, 0)
 
 
 class QwenFlowTests(unittest.TestCase):

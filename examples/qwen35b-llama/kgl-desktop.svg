@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1d1d1f" stroke="#36363c" stroke-width="2"/>
-  <rect x="14" y="16" width="36" height="28" rx="6" fill="#242427" stroke="#b9c7ff" stroke-width="2.2"/>
-  <path d="M23 26l6 4-6 4M31 34h8" fill="none" stroke="#b9c7ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="46" cy="48" r="5" fill="#8fd6a2"/>
-  <path d="M20 48h18" stroke="#6f6f77" stroke-width="2.4" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#25272d"/>
+      <stop offset="100%" stop-color="#18191d"/>
+    </linearGradient>
+    <linearGradient id="chip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cad5ff"/>
+      <stop offset="100%" stop-color="#a4b6fb"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#bg)" stroke="#494d60" stroke-width="2"/>
+  <path d="M24 11.5v7.5m16-7.5v7.5M24 45v7.5m16-7.5v7.5M11.5 24h7.5m-7.5 16h7.5m26-16h7.5m-7.5 16h7.5"
+        fill="none" stroke="#b9c7ff" stroke-width="3.4" stroke-linecap="round"/>
+  <rect x="17" y="17" width="30" height="30" rx="8" fill="url(#chip)"/>
+  <path d="M26.8 24v16m0-7.2 9.8-8.8m-6.6 5.9 7.4 10.1"
+        fill="none" stroke="#18191d" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M44.5 48.5l4.5-4.5 4.5 4.5-4.5 4.5z" fill="#8fd6a2" stroke="#18191d" stroke-width="2" stroke-linejoin="round"/>
 </svg>

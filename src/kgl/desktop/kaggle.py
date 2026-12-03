@@ -137,11 +137,11 @@ class KaggleSessions:
         url = str(resp.get("tokenizedJupyterUrl") or resp.get("jupyterUrl") or "") if raw.get("done") else ""
         return op_name, session_id, url
 
-    def poll(self, op_name: str, *, cancel=None, timeout: float = 300.0, interval: float = 3.0) -> tuple[int, str]:
-        deadline = time.monotonic() + timeout
+    def poll(self, op_name: str, *, cancel=None, timeout: float | None = None, interval: float = 3.0) -> tuple[int, str]:
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self._open_client() as client:
             oclient = client.common.operations_client
-            while time.monotonic() < deadline:
+            while deadline is None or time.monotonic() < deadline:
                 if cancel and cancel.is_set():
                     raise KaggleAdapterError("cancelled", "Launch cancelled while waiting for Kaggle VM.")
                 oreq = _req(_OPS_TYPES, "GetOperationRequest", name=op_name)
@@ -157,8 +157,25 @@ class KaggleSessions:
                     if not url:
                         raise KaggleAdapterError("missing_url", "Kaggle started the session without returning a Jupyter URL.")
                     return session_id, url
-                time.sleep(min(interval, max(0.05, deadline - time.monotonic())))
+                delay = interval if deadline is None else min(interval, max(0, deadline - time.monotonic()))
+                if cancel is None:
+                    time.sleep(delay)
+                else:
+                    cancel.wait(delay)
         raise KaggleAdapterError("create_timeout", "Timed out waiting for Kaggle to allocate the GPU session.")
+
+    def session_logs(self, session_id: int):
+        """Yield the real log stream, or the saved log for a finished session."""
+        req = _req(_KERNELS_TYPES, "ApiGetKernelSessionLogsStreamRequest",
+                   kernel_session_id=session_id, wait_for_logs_url_seconds=300)
+        with self._open_client() as client:
+            try:
+                response = client.kernels.kernels_api_client.get_kernel_session_logs_stream(req)
+                with response:
+                    for line in response.iter_lines():
+                        yield line.decode("utf-8", errors="replace")
+            except Exception as exc:
+                raise _classify_sdk_error(exc, "logs_unavailable", "Session logs unavailable or interrupted. Try again while the session is running.") from None
 
     def operation_stopped(self, op_name: str) -> bool:
         if not op_name:
