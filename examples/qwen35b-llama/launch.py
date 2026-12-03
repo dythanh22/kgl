@@ -46,10 +46,10 @@ class Qwen:
 
     def prepare(self, session, phase, recorded, rec=None, record_proxy=None):
         preset = read_preset(PRESET)
+        rt = Runtime(session, self.settings)
 
         def start(request):
             self.preflight(None)
-            rt = Runtime(session, self.settings)
 
             def remember(updated, result):
                 recorded(updated, {"instance": result.instance, "started": result.started})
@@ -69,11 +69,13 @@ class Qwen:
                 if exc.code == "checksum_mismatch":
                     raise QwenError("checksum", "GGUF checksum differs from the preset.") from None
                 raise
-            finally:
-                rt.close()
 
-        prepare_qwen(preset, preset["default_quant"], preset["context"],
-                     phase=phase, start=start, quiet=True, settings=self.settings)
+        try:
+            prepare_qwen(preset, preset["default_quant"], preset["context"],
+                         phase=phase, start=start, quiet=True, settings=self.settings,
+                         rt=rt, session=session, store=self.store)
+        finally:
+            rt.close()
         if rec is not None and record_proxy is not None:
             phase("proxy")
             action_taken, pid, birth = self.proxy(session, rec)
