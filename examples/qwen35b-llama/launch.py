@@ -11,16 +11,9 @@ import subprocess
 import sys
 import threading
 
-from kgl.cli.app import build_parser
-from kgl.cli.commands.serve import start_worker
+from kgl import KglError, Runtime, SessionStore, Settings, start_worker, stop_worker
 from kgl.client.model_fetch import read_preset
-from kgl.client.serve_manager import ServeManager
-from kgl.core.config import Settings
-from kgl.core.errors import ExecutionError, KglError
-from kgl.core.state import SessionStore
-from kgl.desktop.kaggle import KaggleSessions
-from kgl.desktop.launcher import Launcher, LaunchError
-from kgl.transport.runtime import Runtime
+from kgl.desktop import KaggleSessions, LaunchError, Launcher
 
 import proxy
 from i18n import APP_ID
@@ -45,34 +38,36 @@ class Qwen:
                 proxy.check_owner(pid, self.settings.home)
         except FileNotFoundError:
             return
-        except RuntimeError as exc:
-            if "8001" in str(exc):
-                raise QwenError("port_conflict", "Port 8001 is occupied. Check the existing proxy before retrying.") from None
-            raise
+        except proxy.ProxyPortConflictError:
+            raise QwenError("port_conflict", "Port 8001 is occupied. Check the existing proxy before retrying.") from None
 
     def connect(self, url):
         subprocess.run([sys.executable, "-m", "kgl", "connect", "--proxy-url", "-"],
                        input=url.strip() + "\n", text=True, capture_output=True, env=self._env(), check=True)
 
-    def prepare(self, session, phase, recorded):
+    def prepare(self, session, phase, recorded, rec=None, record_proxy=None):
         preset = read_preset(PRESET)
 
-        def start(arguments):
+        def start(request):
             self.preflight(None)
-            args = build_parser().parse_args(arguments)
             rt = Runtime(session, self.settings)
-            observed = {}
 
             def remember(updated, result):
-                observed.update(result)
-                recorded(updated, result)
+                recorded(updated, {"instance": result.instance, "started": result.started})
 
             try:
-                start_worker(args, rt, session, self.store, recorded=remember,
-                             progress=lambda line: None, output=lambda stream, data: None)
-                recorded(session, observed)
-            except ExecutionError as exc:
-                if exc.ename == "ValueError" and exc.evalue.startswith("SHA-256 mismatch for "):
+                result = start_worker(
+                    rt,
+                    self.store,
+                    session,
+                    request,
+                    on_start=remember,
+                    progress=lambda line: None,
+                    output=lambda stream, data: None,
+                )
+                remember(session, result)
+            except KglError as exc:
+                if exc.code == "checksum_mismatch":
                     raise QwenError("checksum", "GGUF checksum differs from the preset.") from None
                 raise
             finally:
@@ -80,6 +75,10 @@ class Qwen:
 
         prepare_qwen(preset, preset["default_quant"], preset["context"],
                      phase=phase, start=start, quiet=True, settings=self.settings)
+        if rec is not None and record_proxy is not None:
+            phase("proxy")
+            action_taken, pid, birth = self.proxy(session, rec)
+            record_proxy(action_taken, pid, birth)
 
     def proxy(self, session, rec):
         home = self.settings.home
@@ -91,10 +90,8 @@ class Qwen:
             try:
                 previous = (rec.proxy_pid, rec.proxy_birth) if rec.proxy_owned else (0, "")
                 action, pid = proxy.manage(home, worker, replace_only=previous, env=self._env())
-            except RuntimeError as exc:
-                if "8001" in str(exc):
-                    raise LaunchError("Port 8001 is occupied. Check the existing proxy before retrying.") from None
-                raise
+            except proxy.ProxyPortConflictError:
+                raise LaunchError("Port 8001 is occupied. Check the existing proxy before retrying.") from None
             birth = proxy.process_birth(pid)
             return action, pid, birth
 
@@ -138,11 +135,9 @@ class Qwen:
     def stop(self, session):
         rt = Runtime(session, self.settings)
         try:
-            result = ServeManager(rt, session.serve.port).stop(session.serve.instance)
-            if result.get("stopped") is not True:
+            result = stop_worker(rt, self.store, session, instance=session.serve.instance)
+            if result.status == "unconfirmed":
                 raise LaunchError("Worker stop was not confirmed.")
-            session.serve = None
-            self.store.save(session, expected=session)
         finally:
             rt.close()
 
@@ -264,7 +259,7 @@ def main():
     subs.add_parser("install-desktop")
     args = parser.parse_args()
     if args.action == "sdk-check":
-        from kgl.desktop.kaggle import inspect_sdk
+        from kgl.desktop import inspect_sdk
         print(json.dumps(inspect_sdk()))
         return
     if args.action == "install-desktop":

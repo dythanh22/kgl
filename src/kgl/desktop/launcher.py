@@ -20,14 +20,18 @@ class LaunchError(KglError):
 
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*")
-PHASES = {"idle", "create", "connect", "attached", "input", "build", "worker", "health",
-          "proxy", "ready", "busy", "worker-stopped", "unknown", "detach", "stop-worker", "end-session"}
+CODE_TOKEN = re.compile(r"[a-z0-9][a-z0-9_-]*")
+CORE_PHASES = {"idle", "create", "connect", "attached", "worker", "health",
+               "ready", "busy", "worker-stopped", "unknown", "detach", "stop-worker", "end-session"}
+# Legacy schema-1 compatibility phases for reading existing app records (e.g. Qwen).
+LEGACY_APP_PHASES = {"input", "build", "proxy"}
+PHASES = CORE_PHASES | LEGACY_APP_PHASES
 ACTIVE = {"create", "connect", "input", "build", "worker", "health", "proxy", "detach", "stop-worker", "end-session"}
-ERROR_CODES = {"missing_input", "wrong_gpu", "gpu_unavailable", "input_probe",
-               "checksum", "build_verify", "build_access", "port_conflict",
-               "auth_failed", "notebook_not_found", "quota_exceeded", "sdk_missing", "sdk_version",
-               "metadata_failed", "create_failed", "create_rejected", "create_uncertain",
-               "create_timeout", "poll_failed", "missing_url", "cancel_unconfirmed"}
+CORE_ERROR_CODES = {"wrong_gpu", "auth_failed", "notebook_not_found", "quota_exceeded",
+                    "sdk_missing", "sdk_version", "metadata_failed", "create_failed",
+                    "create_rejected", "create_uncertain", "create_timeout", "poll_failed",
+                    "missing_url", "cancel_unconfirmed"}
+ERROR_CODES = CORE_ERROR_CODES
 
 
 def parse_notebook(value: str) -> str:
@@ -277,6 +281,13 @@ class Launcher:
                     rec.owned_worker = ""
                 self.save(rec)
 
+            def record_proxy(action_taken, pid, birth):
+                same_proxy = (pid, birth) == (rec.proxy_pid, rec.proxy_birth)
+                rec.proxy_owned = action_taken in ("started", "switched") or (same_proxy and rec.proxy_owned)
+                rec.proxy_action = action_taken
+                rec.proxy_pid, rec.proxy_birth = pid, birth
+                self.save(rec)
+
             try:
                 error_code = ""
                 if action == "detach":
@@ -332,18 +343,12 @@ class Launcher:
                         self.save(rec)
                     session = self.session(rec)
                     if action in ("start", "attach"):
-                        self.app.prepare(session, phase, recorded)
+                        self.app.prepare(session, phase, recorded, rec, record_proxy)
                         session = self.session(rec)
-                        phase("proxy")
-                        action_taken, pid, birth = self.app.proxy(session, rec)
-                        same_proxy = (pid, birth) == (rec.proxy_pid, rec.proxy_birth)
-                        rec.proxy_owned = action_taken in ("started", "switched") or (same_proxy and rec.proxy_owned)
-                        rec.proxy_action = action_taken
-                        rec.proxy_pid, rec.proxy_birth = pid, birth
-                        self.save(rec)
                         if cancel and cancel.is_set():
                             raise LaunchError("Launch cancelled. Cleaning up session.")
-                        emit(dict(phase="proxy", outcome="done", error_code=""))
+                        if last_phase:
+                            emit(dict(phase=last_phase, outcome="done", error_code=""))
                         rec.phase = "ready"
                     elif action == "refresh":
                         refreshed = self.app.refresh(session, rec)
@@ -372,7 +377,7 @@ class Launcher:
                 cancelled = bool(cancel and cancel.is_set())
                 error_code = "cancelled" if cancelled else "failed_" + failed
                 code = getattr(exc, "code", None)
-                if code in ERROR_CODES:
+                if isinstance(code, str) and CODE_TOKEN.fullmatch(code):
                     error_code = code
                 if action == "attach" and failed == "connect" and self.sessions.load() is None:
                     rec = Record(notebook=rec.notebook, checked=time.time(), error_code=error_code)

@@ -35,13 +35,15 @@ class LauncherTests(unittest.TestCase):
         self.app.proxy.return_value = ("started", 123, "567")
         self.events = []
 
-    def prepare(self, session, phase, recorded):
+    def prepare(self, session, phase, recorded, rec, record_proxy):
         for name in ("input", "build", "worker"):
             phase(name)
         session.serve = ServeRecord(8000, "model", "llama", instance="instance")
         self.launcher.sessions.save(session, expected=session)
         recorded(session, dict(instance="instance", started=self.started))
         phase("health")
+        phase("proxy")
+        record_proxy(*self.app.proxy(session, rec))
 
     def attach(self):
         return self.launcher.execute("attach", "account/book", SECRET, self.events.append)

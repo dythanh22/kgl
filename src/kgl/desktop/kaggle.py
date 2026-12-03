@@ -101,7 +101,7 @@ class KaggleSessions:
             except Exception as exc:
                 raise _classify_sdk_error(exc, "metadata_failed", "Could not read notebook metadata from Kaggle.") from None
             if not meta or not getattr(meta, "enable_gpu", False):
-                raise KaggleAdapterError("wrong_gpu", "Enable GPU T4 x 2 on the notebook in Kaggle before launching.")
+                raise KaggleAdapterError("wrong_gpu", "Enable a GPU accelerator on the notebook in Kaggle before launching.")
             creq = _req(
                 _KERNELS_TYPES, "ApiCreateKernelSessionRequest",
                 slug=meta.ref or notebook,

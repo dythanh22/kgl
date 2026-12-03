@@ -15,15 +15,17 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from kgl import KglError, SessionStore, Settings
 from kgl.client.model_fetch import read_preset
-from kgl.core.config import Settings
-from kgl.core.errors import KglError
-from kgl.core.state import SessionStore
 from ready import PRESET
 
 STATIC = Path(__file__).resolve().parents[1] / "chat-demo"
 PORT = 8001
 URL = f"http://127.0.0.1:{PORT}"
+
+
+class ProxyPortConflictError(RuntimeError):
+    code = "port_conflict"
 
 
 def open_pidfd(pid):
@@ -46,7 +48,7 @@ def listener():
         pids = re.findall(r"pid=(\d+)", lines[0])
         if len(pids) == 1:
             return int(pids[0])
-    raise RuntimeError("Port 8001 is occupied by another or unidentified listener")
+    raise ProxyPortConflictError("Port 8001 is occupied by another or unidentified listener")
 
 
 def check_owner(pid, home, from_home=None):
@@ -56,14 +58,14 @@ def check_owner(pid, home, from_home=None):
     if (proc.stat().st_uid != os.getuid() or not (proc / "exe").samefile(sys.executable)
             or len(args) != 7 or args[1:6] != ["-m", "kgl", "serve", "proxy", "--static"]
             or (cwd / args[6]).resolve() != STATIC):
-        raise RuntimeError(f"Port 8001 belongs to another application (PID {pid})")
+        raise ProxyPortConflictError(f"Port 8001 belongs to another application (PID {pid})")
     env = dict(entry.split(b"=", 1) for entry in (proc / "environ").read_bytes().split(b"\0") if entry)
     owner_home = cwd / os.fsdecode(env.get(b"KGL_HOME") or Path.home() / ".config/kgl")
     owner_home = owner_home.resolve()
     if owner_home not in (home.resolve(), from_home):
-        raise RuntimeError(f"Port 8001 belongs to another KGL_HOME (PID {pid})")
+        raise ProxyPortConflictError(f"Port 8001 belongs to another KGL_HOME (PID {pid})")
     if env.get(b"KGL_PROXY_KEY", b"") != os.environ.get("KGL_PROXY_KEY", "").encode():
-        raise RuntimeError("Port 8001 proxy uses a different KGL_PROXY_KEY")
+        raise ProxyPortConflictError("Port 8001 proxy uses a different KGL_PROXY_KEY")
     return owner_home
 
 
@@ -109,7 +111,7 @@ def manage(home, worker, from_home=None, *, replace_only=None, env=None):
             if not handoff and matches(result, worker):
                 return "reused", pid
             if replace_only is not None and (pid, process_birth(pid)) != replace_only:
-                raise RuntimeError("Another proxy owns port 8001")
+                raise ProxyPortConflictError("Another proxy owns port 8001")
             data = result[1]
             if data.get("state") == "busy":
                 raise RuntimeError("Proxy worker busy. Retry after the active request.")

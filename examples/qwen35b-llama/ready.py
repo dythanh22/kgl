@@ -6,9 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from kgl import KglError, Settings, StartRequest
 from kgl.client.model_fetch import INSTALL_DIR, read_preset
-from kgl.core.config import Settings
-from kgl.core.errors import KglError
 
 HERE = Path(__file__).resolve().parent
 PRESET = HERE / "qwen3.8-35b-a3b.json"
@@ -84,15 +83,25 @@ except Exception:
         print(details, flush=True)
     port = str(int(last_line[3:]))
     phase("worker")
-    arguments = [
-        "serve", "start", "--backend", "llama", "--port", port,
-        "--model", model, "--preset", str(PRESET),
-        "--llama-manifest", package + "/manifest.json", "--ctx", str(ctx),
-        "--tensor-split", "1,1", "--require-gpu", "--wait-timeout", "360",
-    ]
     if start:
-        start(arguments)
+        start(StartRequest(
+            backend="llama",
+            port=int(port),
+            model=model,
+            preset=PRESET,
+            llama_manifest=package + "/manifest.json",
+            ctx=ctx,
+            tensor_split="1,1",
+            require_gpu=True,
+            wait_timeout=360.0,
+        ))
     else:
+        arguments = [
+            "serve", "start", "--backend", "llama", "--port", port,
+            "--model", model, "--preset", str(PRESET),
+            "--llama-manifest", package + "/manifest.json", "--ctx", str(ctx),
+            "--tensor-split", "1,1", "--require-gpu", "--wait-timeout", "360",
+        ]
         subprocess.run([*kgl, *arguments], env=env, check=True)
     phase("health")
     status = json.loads(subprocess.check_output([*kgl, "serve", "status"], text=True, stderr=stderr, env=env))
