@@ -38,7 +38,10 @@ Agent / app / browser / terminal
 | [`vm/`](../src/kgl/vm) | Gateway, trạng thái generation, adapter backend và công cụ chuẩn bị llama.cpp trên VM |
 | [`backends.py`](../src/kgl/backends.py) | Backend và hợp đồng tùy chọn khởi động dùng chung |
 
-Example dùng API công khai trong `kgl`: Settings, SessionStore, Runtime, upload_file, download_file, infer_chat và KglError. Preset JSON nằm cạnh example của model.
+Bề mặt công khai trong [`kgl/__init__.py`](../src/kgl/__init__.py) gồm `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat`, `KglError`, `ServeError`, `StartRequest`, `StartResult`, `StopResult`, `start_worker`, `worker_health` và `stop_worker`. Extra tùy chọn [`kgl.desktop`](../src/kgl/desktop/__init__.py) xuất `KaggleSessions`, `Launcher`, `Record`, `LaunchError` và `parse_notebook`.
+
+- **Vòng đời worker & phục hồi:** `start_worker(..., on_start=...)` lưu `session.serve` theo `revision` và gọi `on_start(session, StartResult)` ngay sau khi VM trả `instance` (trước khi chờ ready). Nếu lỗi xảy ra ở `progress`, `on_start`, chờ ready hoặc lần `save` sau ready, KGL chỉ dừng worker mới do lượt gọi đó tạo (giữ nguyên worker tái dùng); nếu cleanup chưa xác nhận được, exception giữ `recovery_instance` và `cleanup_error`. `stop_worker(..., instance=...)` yêu cầu `instance` tường minh, kiểm `protocol == 2` trước khi gửi signal, và trả `StopResult(status="stopped"|"absent"|"unconfirmed")`; khi `unconfirmed` hoặc lỗi, `session.serve` được giữ nguyên để đối soát. Đường CLI `kgl serve stop` vẫn hỗ trợ tương thích khi `session.serve` cũ thiếu `instance`.
+- **Trạng thái ví dụ:** `examples/agent` và `examples/qwen35b-llama` không còn import `kgl.cli.*`; Qwen dùng `kgl` (`start_worker`, `stop_worker`, `StartRequest`, `KglError.code`) cùng `kgl.desktop` và chỉ còn phụ thuộc `read_preset`/`INSTALL_DIR` chờ chốt schema preset theo D4 ở M2. Preset JSON nằm cạnh ứng dụng của model. Chi tiết đường cơ sở xem [hồ sơ M0](reports/2026-12-03-kgl-m0.md).
 
 ## Luồng inference
 
