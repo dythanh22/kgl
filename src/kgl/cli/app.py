@@ -116,6 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
     fw = sub.add_parser("forward", help="forward HTTP to a notebook loopback port")
     fw.add_argument("--remote-port", type=int, required=True)
     fw.add_argument("--listen", default="127.0.0.1:8014")
+    fw.add_argument("--timeout", type=float, default=90.0,
+                    help="upstream VM socket timeout in seconds (runtime timeout adds 10s; default: 90)")
     fw.set_defaults(fn=forward)
 
     i = sub.add_parser("infer", help="send one chat prompt to the model on the VM")

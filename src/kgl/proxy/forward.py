@@ -1,6 +1,7 @@
 """Buffered HTTP forwarding to a single loopback service on the notebook."""
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -9,6 +10,10 @@ from ..client.files import download_file, upload_file
 from ..core.errors import ConnectionLost, KernelGone, KglError
 from ..remote.templates import FORWARD
 from .security import validate_bind, validate_host_origin
+
+log = logging.getLogger(__name__)
+DEFAULT_UPSTREAM_TIMEOUT = 90.0
+DEFAULT_RUNTIME_TIMEOUT = 100.0
 
 
 def end_to_end(headers):
@@ -22,7 +27,15 @@ def end_to_end(headers):
     return [(k, v) for k, v in headers if k.lower() not in excluded]
 
 
-def exchange(rt, port, method, path, headers, body):
+def exchange(rt, port, method, path, headers, body, *,
+             timeout: float | None = None, upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT):
+    """Forward one HTTP request to VM loopback.
+
+    ``upstream_timeout`` bounds the VM loopback HTTP socket (default 90s).
+    ``timeout`` bounds the outer ``Runtime.call`` execution (default
+    ``upstream_timeout + 10s``, i.e. 100s when using defaults).
+    """
+    runtime_timeout = (upstream_timeout + 10.0) if timeout is None else timeout
     chunk = rt.settings.chunk_kb * 1024
     remote = "/tmp/kgl-forward-" + uuid4().hex
     with TemporaryDirectory() as tmp:
@@ -33,9 +46,12 @@ def exchange(rt, port, method, path, headers, body):
             if large:
                 local.write_bytes(body)
                 upload_file(rt, local, remote + ".in")
-            result = rt.call(FORWARD, timeout=100, PORT=port, METHOD=method, PATH=path, HEADERS=headers,
+            result = rt.call(FORWARD, timeout=runtime_timeout, PORT=port, METHOD=method, PATH=path, HEADERS=headers,
                              BODY="" if large else base64.b64encode(body).decode(), FILE=remote + ".in" if large else "",
-                             RESULT=remote + ".out", LIMIT=rt.settings.request_bytes, CHUNK=chunk)
+                             RESULT=remote + ".out", LIMIT=rt.settings.request_bytes, CHUNK=chunk,
+                             TIMEOUT=upstream_timeout)
+            if result.get("timeout"):
+                raise TimeoutError(f"upstream HTTP request timed out after {upstream_timeout:g}s")
             if result.get("oversize"):
                 raise KglError("upstream response exceeds the configured limit")
             if result.get("file"):
@@ -53,11 +69,13 @@ def exchange(rt, port, method, path, headers, body):
                 try:
                     rt.call("from pathlib import Path\nfor p in __PATHS__: Path(p).unlink(missing_ok=True)\n_emit({})",
                             timeout=5, idempotent=True, PATHS=[remote + ".in", remote + ".out"])
-                except (KglError, OSError):
-                    pass
+                except (KglError, TimeoutError, OSError) as exc:
+                    log.warning("forward temp cleanup unconfirmed for %s.* (VM unreachable): %s", remote, exc)
 
 
-def make_forward_server(rt, remote_port, host, port):
+def make_forward_server(rt, remote_port, host, port, *,
+                        upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT,
+                        runtime_timeout: float | None = None):
     host = validate_bind(host, None, False)
     if not 1 <= remote_port <= 65535:
         raise KglError("invalid remote port")
@@ -91,7 +109,10 @@ def make_forward_server(rt, remote_port, host, port):
                 return self.send_error(400, "incomplete request")
             headers = end_to_end(self.headers.items())
             try:
-                status, headers, body = exchange(rt, remote_port, self.command, self.path, headers, body)
+                status, headers, body = exchange(
+                    rt, remote_port, self.command, self.path, headers, body,
+                    timeout=runtime_timeout, upstream_timeout=upstream_timeout,
+                )
             except (ConnectionLost, KernelGone):
                 return self.send_error(503, "notebook unavailable")
             except TimeoutError:
