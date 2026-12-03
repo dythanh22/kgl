@@ -125,6 +125,22 @@ def _input_digest_marker(path, info, expected_hash):
     return directory / hashlib.sha256(repr(identity).encode()).hexdigest()
 
 
+def verify_manifest(manifest):
+    path = Path(manifest)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"error_code": "invalid_manifest", "error": f"cannot read llama manifest {path}: {exc}"}
+    if not isinstance(data, dict):
+        return {"error_code": "invalid_manifest", "error": f"llama manifest must be a JSON object: {path}"}
+    schema = data.get("schema", 1)
+    if type(schema) is not int or schema != 1:
+        return {"error_code": "unsupported_schema", "error": f"unsupported llama manifest schema: {schema!r}"}
+    if not isinstance(data.get("argv"), list) or not data["argv"] or not isinstance(data.get("options"), dict):
+        return {"error_code": "invalid_manifest", "error": f"llama manifest missing argv or options: {path}"}
+    return {"schema": schema, "manifest": str(path)}
+
+
 def verify_model(model, quant, expected_hash):
     path = Path(model)
     start = time.monotonic()

@@ -379,6 +379,24 @@ class WorkerLifecycleTests(FakeEnvTest):
             start_worker(self.rt, self.store, self.session, req)
         self.assertEqual(verify_err.exception.code, "checksum_mismatch")
 
+        # Path 1b: manifest with unknown schema rejected BEFORE creating any worker PID (both wait & no-wait)
+        bad_manifest = Path(self.workdir) / "bad-manifest.json"
+        bad_manifest.write_text(json.dumps({"schema": 99, "argv": ["llama-server"], "options": {}}))
+        for wait_flag in (True, False):
+            bad_req = StartRequest(
+                backend="llama",
+                port=self.port,
+                model=str(gguf),
+                llama_manifest=str(bad_manifest),
+                wait=wait_flag,
+                wait_timeout=15,
+            )
+            with self.assertRaises(ServeError) as schema_err:
+                start_worker(self.rt, self.store, self.session, bad_req)
+            self.assertEqual(schema_err.exception.code, "unsupported_schema")
+            self.assertIsNone(self.store.load().serve)
+            self.assertFalse((Path(self.workdir) / ".kgl" / "serve.json").exists())
+
         # Path 2: fetch_model on attached file with mismatched checksum
         input_dir = Path(self.tmp) / "fake_input"
         input_dir.mkdir()

@@ -8,6 +8,7 @@ def prepare_llama(rt, request, session_manifest, write):
     manifest = request.llama_manifest or session_manifest
     if not manifest or not manifest.startswith("/"):
         raise ServeError("run kgl model install llama or pass --llama-manifest with an absolute VM path")
+    vm_operation(rt, "verify_manifest", {"manifest": manifest}, request.wait_timeout, write)
     preset = read_preset(str(request.preset)) if request.preset else None
     settings = {key: preset.get(key, {}) for key in ("capabilities", "defaults")} if preset else {}
     quant = None

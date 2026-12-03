@@ -84,6 +84,8 @@ class SessionStore:
                 raise ValueError
             if data.get("serve") is not None:
                 data["serve"] = ServeRecord(**data["serve"])
+            if "connected_at" not in data:
+                data["connected_at"] = 0.0
             session = Session(**data)
             if (not isinstance(session.base_url, str) or not isinstance(session.kernel_id, str)
                     or not isinstance(session.headers, dict)

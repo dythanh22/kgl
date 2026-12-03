@@ -85,6 +85,11 @@ class LlamaBackend(BaseBackend):
             if source.read(4) != b"GGUF":
                 raise ValueError("model does not have a GGUF header")
         manifest = json.loads(self.manifest.read_text())
+        if not isinstance(manifest, dict):
+            raise ValueError("llama manifest must be a JSON object")
+        schema = manifest.get("schema", 1)
+        if type(schema) is not int or schema != 1:
+            raise ValueError(f"unsupported llama manifest schema: {schema!r}")
         argv, options = manifest["argv"], manifest["options"]
         binary = self.manifest.parent / argv[0]
         with socket.socket() as listener:

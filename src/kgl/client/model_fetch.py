@@ -15,16 +15,18 @@ def read_preset(name):
     try:
         path = Path(name)
         if not path.is_file() and re.fullmatch(r"[a-z0-9.-]+", str(name)):
-            filename = f"{name}.json"
-            path = Path(filename)
+            path = Path(f"{name}.json")
             if not path.is_file():
-                matches = sorted(Path("examples").glob(f"*/{filename}"))
-                if len(matches) != 1:
-                    raise ValueError("supply a path to a unique preset JSON file")
-                path = matches[0]
+                raise ValueError("supply a path to a preset JSON file")
         preset = json.loads(path.read_text(encoding="utf-8"))
         required = {"repo", "revision", "default_quant", "files", "checksum_file", "checksums"}
-        if not isinstance(preset, dict) or required - preset.keys():
+        if not isinstance(preset, dict):
+            raise ValueError("preset must be a JSON object")
+        schema = preset.get("schema", 1)
+        if type(schema) is not int or schema != 1:
+            raise ServeError(f"unsupported preset schema {schema!r} in {name}; supported schema is 1",
+                             code="unsupported_schema")
+        if required - preset.keys():
             raise ValueError("missing preset fields")
         for key in ("files", "checksums", "capabilities", "defaults", "inputs", "build"):
             if not isinstance(preset.get(key, {}), dict):
@@ -56,6 +58,8 @@ def read_preset(name):
                 if not isinstance(build.get(key), str) or not re.fullmatch(pattern, build[key]):
                     raise ValueError(f"invalid preset build {key}")
         return preset
+    except ServeError:
+        raise
     except (OSError, ValueError, TypeError) as exc:
         raise ServeError(f"cannot load preset {name}: {exc}") from exc
 

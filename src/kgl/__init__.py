@@ -4,6 +4,7 @@ __version__ = "0.1.0"
 
 from .client.files import download_file, upload_file
 from .client.infer import infer_chat
+from .client.model_fetch import read_preset
 from .client.worker import (
     StartRequest,
     StartResult,
@@ -32,4 +33,5 @@ __all__ = [
     "start_worker",
     "worker_health",
     "stop_worker",
+    "read_preset",
 ]

@@ -40,3 +40,19 @@ class SessionUpdateTests(unittest.TestCase):
             self.assertEqual(store.load().kernel_id, "a")
             store.save(Session("http://next", "c"), expected=store.load())
             self.assertEqual(store.load().kernel_id, "c")
+
+    def test_legacy_session_missing_optional_fields_loads_and_saves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SessionStore(Path(directory))
+            store.path.write_text(json.dumps({
+                "base_url": "http://legacy",
+                "kernel_id": "k-legacy",
+                "serve": {"port": 8000, "model": "echo", "backend": "echo"},
+            }))
+            loaded = store.load()
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.kernel_id, "k-legacy")
+            self.assertIsNone(loaded.revision)
+            self.assertIsNone(loaded.serve.instance)
+            store.save(loaded, expected=loaded)
+            self.assertIsNotNone(store.load().revision)
