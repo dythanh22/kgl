@@ -14,7 +14,37 @@ jobs:
       - run: python -m pip install 'setuptools>=68' wheel jupyter-server ipykernel
       - run: PYTHONPATH=src python -m unittest discover -s tests -t . -q
       - run: python -m unittest discover -s examples/agent -q
+      - name: Run core tests without examples/
+        run: |
+          python - <<'PY'
+          import os, shutil, subprocess, sys, tempfile
+          from pathlib import Path
+
+          root = Path.cwd()
+          with tempfile.TemporaryDirectory() as tmp:
+              work = Path(tmp)
+              shutil.copytree(root / "src", work / "src")
+              tests_dst = work / "tests"
+              tests_dst.mkdir()
+              for item in (root / "tests").iterdir():
+                  if item.is_file() and item.suffix == ".py" and not item.name.startswith("test_qwen_") and item.name != "test_desktop.py":
+                      shutil.copy(item, tests_dst / item.name)
+              env = dict(os.environ, PYTHONPATH=str(work / "src"))
+              subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-q"],
+                             cwd=work, env=env, check=True)
+          PY
       - run: python -m tests.wheel_smoke
+
+  desktop-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install '.[desktop]'
+      - run: python -c "from kgl.desktop import inspect_sdk; print(inspect_sdk())"
+      - run: python -m unittest tests.test_desktop -q
 
   examples:
     if: github.event_name == 'workflow_dispatch'

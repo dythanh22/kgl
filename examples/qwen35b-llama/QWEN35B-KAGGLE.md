@@ -38,7 +38,7 @@ python examples/qwen35b-llama/proxy.py --from-home /duong/dan/toi/session-cu
 | Cổng 8001 có listener khác | Kiểm tra tiến trình đang giữ cổng. Giải phóng cổng bằng công cụ của ứng dụng sở hữu nó để giữ cùng origin. |
 | Proxy yêu cầu bearer key | Đặt cùng `KGL_PROXY_KEY` cho proxy và client. Xem [cách nhập key](API.md#xác-thực). |
 
-Trình quản lý proxy nền cần Linux, `ss`, `/proc` và `pidfd`. Log nằm trong `qwen-proxy.log` ở session store. Khi cổng 8001 trống, cũng có thể chạy proxy foreground bằng `python -m kgl serve proxy --static examples/chat-demo` và dừng bằng Ctrl-C.
+Trình quản lý proxy nền cần Linux, `ss`, `/proc` và `pidfd`. Log nằm trong `qwen-proxy.log` ở session store. Khi chạy ngoài checkout, truyền đường dẫn giao diện Web Chat bằng `--static /path/to/chat-ui` hoặc biến môi trường `QWEN_STATIC_DIR`. Khi cổng 8001 trống, cũng có thể chạy proxy foreground bằng `kgl serve proxy --static /path/to/chat-ui` và dừng bằng Ctrl-C.
 
 ## Thử context theo nhu cầu
 

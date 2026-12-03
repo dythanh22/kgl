@@ -87,7 +87,9 @@ class ServeTests(FakeEnvTest):
 
     def test_local_openai_proxy(self):
         self.mgr.start("echo", "echo", wait=True, wait_timeout=30)
-        assets = Path(__file__).resolve().parents[1] / "examples/chat-demo"
+        assets = Path(self.tmp) / "static-fixture"
+        assets.mkdir()
+        (assets / "demo.html").write_text("<!doctype html><title>fixture</title>", encoding="utf-8")
         srv = make_proxy_server(self.rt, self.port, "echo", listen_port=0, api_key="k", static=assets)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -276,7 +278,10 @@ class ServeTests(FakeEnvTest):
         self.session.serve = ServeRecord(port=self.port, backend=backend.name, model="classifier", instance="test-instance")
         worker = ThreadingHTTPServer(("127.0.0.1", 0),
                                      make_handler(backend, "classifier", state, "test-instance"))
-        proxy = make_proxy_server(self.rt, worker.server_port, "classifier", listen_port=0, static=Path(__file__).resolve().parents[1] / "examples/chat-demo")
+        assets = Path(self.tmp) / "static-custom"
+        assets.mkdir()
+        (assets / "demo.html").write_text("<!doctype html><title>custom</title>", encoding="utf-8")
+        proxy = make_proxy_server(self.rt, worker.server_port, "classifier", listen_port=0, static=assets)
         for server in (worker, proxy):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             self.addCleanup(server.server_close)

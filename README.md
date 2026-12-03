@@ -8,12 +8,10 @@ Run Python, move files, and serve models on a running Kaggle notebook from your 
 
 ## Install and connect
 
-1. **On your machine**, activate a Python 3.10+ environment and install kgl from the checkout. Run the commands in this guide from the repository root.
+1. **On your machine**, activate a Python 3.10+ environment and install kgl from a built wheel (or from this checkout). Once installed, `kgl` runs from any working directory; relative paths resolve against your current directory.
 
    ```bash
-   git clone https://github.com/dythanh22/kgl.git
-   cd kgl
-   python -m pip install .
+   python -m pip install /path/to/kgl-*.whl   # or: python -m pip install .
    kgl --version
    ```
 
@@ -130,11 +128,11 @@ For explicit kernel deletion, `kgl stop --kill-kernel` also requests deletion of
 
 ## Migrating an existing checkout
 
-- Import client operations directly from `kgl`. Examples can use `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat` and `KglError`.
-- Run `kgl serve proxy --static examples/chat-demo` from the repository root to open the browser demo. This replaces `--demo`.
-- Use `kgl model install` and `kgl model plan` for the former `serve install` and `serve plan` commands. Pass a local JSON path to `--preset`. A short name resolves to `NAME.json` in the current directory or a unique match under `examples/*/` when run from the checkout root. [Qwen preset](examples/qwen35b-llama/qwen3.8-35b-a3b.json)
+- Import client operations directly from `kgl`: `Settings`, `SessionStore`, `Runtime`, `upload_file`, `download_file`, `infer_chat`, `KglError`, `ServeError`, `StartRequest`, `StartResult`, `StopResult`, `start_worker`, `worker_health`, `stop_worker`, and `read_preset`.
+- Run `kgl serve proxy --static /path/to/chat-ui` (for example `examples/chat-demo` inside this checkout) to open the browser demo. This replaces `--demo`.
+- Use `kgl model install` and `kgl model plan` for the former `serve install` and `serve plan` commands. Pass an explicit local JSON path to `--preset` (relative to `cwd` or absolute) or a `NAME.json` file in `cwd`; automatic lookup under `examples/*/` has been removed (D4: pass explicit preset paths when migrating from older checkouts). [Qwen preset](examples/qwen35b-llama/qwen3.8-35b-a3b.json)
 - Stop the previous image worker before starting a Python handler. Replace `--backend image-classification --predictor FILE` with `--backend python --handler FILE` and send JSON to `POST /handle`. The module implements `load(path, device)` and `handle(model, request_json)`. [Classifier example](examples/image-classifier/README.md)
-- Use `kgl forward --remote-port 8013` for a notebook HTTP service listening on port 8013. The local endpoint defaults to `127.0.0.1:8014`. Forwarding buffers request and response bodies and applies `KGL_REQUEST_BYTES` to each.
+- Use `kgl forward --remote-port 8013 [--timeout 90]` for a notebook HTTP service listening on port 8013. The local endpoint defaults to `127.0.0.1:8014`. `--timeout` bounds the upstream VM loopback HTTP socket (default `90s`), and the outer runtime call adds `10s` headroom (default `100s`). Forwarding buffers request and response bodies and applies `KGL_REQUEST_BYTES` to each.
 
 ## License
 
