@@ -25,7 +25,9 @@ Use the hidden connect prompt or pass the URL through stdin with `kgl connect --
 
 Reconnecting to the same endpoint and kernel retains the worker record. New workers record their management directory for stop across terminals. Use the original KGL_WORKDIR to reconcile older records without a directory. Status JSON masks all custom header values.
 
-When forward returns JSON with `error.code = outcome_unknown`, check the upstream operation before retrying a POST. With `--hf-repo`, KGL resolves the filename and SHA-256 from repository metadata before using an attached GGUF. Presets with a pinned name and digest support offline input verification.
+Before creating a worker, KGL saves its proposed instance as `pending`. If the start reply is lost, repeat `serve start` with the same session and options to reconcile the VM instance and recover ownership. `status --json`, `serve status` and `/ready` report `wrong_instance` for mismatched worker identity.
+
+HTTP 503 or 504 with `error.code = request_not_sent` means the forward request was never submitted, including when the connection or deadline interrupted a large body upload. When forward returns JSON with `error.code = outcome_unknown`, check the upstream operation before retrying a POST. With `--hf-repo`, KGL resolves the filename and SHA-256 from repository metadata before using an attached GGUF. Presets with a pinned name and digest support offline input verification.
 
 Cancelling an allocation with only an operation handle preserves the handle. Use `end-session` to reconcile the operation and cancel the VM once its session ID becomes available.
 

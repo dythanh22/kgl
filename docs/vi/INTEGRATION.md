@@ -25,7 +25,9 @@ Nhập URL qua prompt ẩn hoặc truyền qua stdin bằng `kgl connect --proxy
 
 Kết nối lại cùng endpoint và kernel giữ bản ghi worker. Worker mới lưu cả thư mục quản lý để lệnh stop ở terminal khác vẫn tìm đúng instance. Với bản ghi cũ thiếu thư mục, dùng `KGL_WORKDIR` ban đầu để đối soát. `status --json` che giá trị mọi header tùy chỉnh.
 
-Khi forward trả JSON có `error.code = outcome_unknown`, hãy kiểm tra trạng thái ở dịch vụ trước khi gửi lại POST. Với `--hf-repo`, KGL tra metadata repo để xác minh tên và SHA-256 trước khi dùng GGUF đã gắn. Preset ghim tên và digest hỗ trợ kiểm input offline.
+Trước khi tạo worker, KGL lưu instance dự kiến ở trạng thái `pending`. Nếu mất phản hồi start, dùng cùng session và chạy lại `serve start` với cùng cấu hình. KGL đối chiếu instance trên VM và khôi phục bản ghi của lượt tạo. `status --json`, `serve status` và `/ready` báo `wrong_instance` khi worker trả danh tính khác.
+
+HTTP 503 hoặc 504 với `error.code = request_not_sent` cho biết yêu cầu forward chưa được gửi, kể cả khi mất kết nối hoặc hết hạn trong lúc tải phần thân lớn lên VM. Khi forward trả JSON có `error.code = outcome_unknown`, hãy kiểm tra trạng thái ở dịch vụ trước khi gửi lại POST. Với `--hf-repo`, KGL tra metadata repo để xác minh tên và SHA-256 trước khi dùng GGUF đã gắn. Preset ghim tên và digest hỗ trợ kiểm input offline.
 
 Nếu hủy cấp GPU khi mới có operation, launcher giữ mã theo dõi. Dùng `end-session` để kiểm tra lại và thu hồi VM khi có session ID.
 

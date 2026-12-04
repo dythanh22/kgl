@@ -81,4 +81,6 @@ python examples/qwen35b-llama/launch.py end-session
 
 `install-desktop` trỏ biểu tượng `~/.local/share/applications/io.github.dythanh22.KglDesktop.desktop` vào cửa sổ GTK 4 (`/usr/bin/python3`) kèm đường dẫn Python backend đã chọn và lưu `backend.json` trong `KGL_HOME/desktop` (dùng `uninstall-desktop` để gỡ). Launcher lưu cấu hình, danh sách notebook gần đây, ngôn ngữ và trạng thái trong thư mục con `desktop` của `KGL_HOME` (`config.json`, `launcher.json`, `session.json`). Sau lần chạy đầu, `launch.py start` tự dùng lại notebook đã lưu. Với môi trường chưa cài `kagglesdk`, chế độ `attach` / `detach` vẫn hoạt động độc lập.
 
+Khi chờ GPU, CLI ghi sự kiện JSON `pending` ra stderr ở lần poll thành công đầu tiên, khi có ID mới và khoảng mỗi 30 giây nếu Kaggle tiếp tục phản hồi. Sự kiện chứa số giây đã chờ, ID phiên (0 nếu chưa biết) và thời điểm poll thành công theo Unix time. Nếu launcher bị ngắt, chạy `launch.py status` để đọc `last_completed` và `recovery_command` hoặc `recovery_hint`. Lệnh `end-session` sẽ giải phóng phiên GPU.
+
 Chạy `python examples/qwen35b-llama/launch.py sdk-check` để kiểm schema SDK offline.
