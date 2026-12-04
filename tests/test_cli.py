@@ -153,6 +153,14 @@ class CliTests(FakeEnvTest):
         self.assertEqual(self.kgl("stop", "--kill-kernel")[0], 0)
         self.assertIsNone(store.load())
 
+    def test_status_only_lists_custom_header_names(self):
+        self.assertEqual(self.kgl("connect", "--proxy-url", self.server.url,
+                                  "--header", "X-API-Key: fixture-secret")[0], 0)
+        rc, out, _ = self.kgl("status", "--json")
+        self.assertEqual(rc, 0)
+        self.assertIn("X-API-Key", out)
+        self.assertNotIn("fixture-secret", out)
+
     def test_auth_never_prints_secrets(self):
         with mock.patch.dict(os.environ, {"KAGGLE_API_TOKEN": "SUPERSECRET"}):
             rc, out, _ = self.kgl("auth")

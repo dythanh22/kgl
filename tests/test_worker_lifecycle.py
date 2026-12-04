@@ -308,6 +308,28 @@ class WorkerLifecycleTests(FakeEnvTest):
         self.assertIsNone(self.store.load().serve)
         self.assertEqual(ServeManager(self.rt, self.port).health()["state"], "down")
 
+    def test_reconnect_and_stop_from_another_workdir(self):
+        started = start_worker(self.rt, self.store, self.session, StartRequest(backend="echo", port=self.port))
+        env = {"KGL_HOME": self.home, "KGL_WORKDIR": str(Path(self.tmp) / "elsewhere")}
+        with patch.dict(os.environ, env):
+            self.assertEqual(cli_main(["connect", "--proxy-url", self.server.url,
+                                       "--kernel-id", self.session.kernel_id]), 0)
+            self.assertEqual(self.store.load().serve.instance, started.instance)
+            legacy = self.store.load()
+            legacy.serve.dir = None
+            other = Runtime(legacy, Settings.from_env())
+            try:
+                result = stop_worker(other, self.store, legacy, instance=started.instance)
+                self.assertEqual(result.status, "unconfirmed")
+                self.assertEqual(self.store.load().serve.instance, started.instance)
+            finally:
+                other.close()
+            self.assertEqual(cli_main(["serve", "stop"]), 0)
+            with patch.object(ServeManager, "stop") as stop:
+                self.assertNotEqual(cli_main(["serve", "stop"]), 0)
+                stop.assert_not_called()
+        self.assertEqual(ServeManager(self.rt, self.port).health()["state"], "down")
+
     def test_health_ready_busy_and_wrong_instance(self):
         req = StartRequest(backend="echo", port=self.port, wait=True, wait_timeout=15)
         started = start_worker(self.rt, self.store, self.session, req)

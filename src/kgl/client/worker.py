@@ -88,7 +88,7 @@ def start(
     output: Callable[[str, str], None] | None = None,
 ) -> StartResult:
     """Start or reuse a VM worker, recording ownership and state in ``store``."""
-    mgr = ServeManager(rt, request.port)
+    mgr = ServeManager(rt, request.port, record=session.serve)
     backend = request.backend or (DEFAULT_GGUF_BACKEND if request.preset or request.hf_repo else DEFAULT_BACKEND)
     spec = backend_spec(backend)
     options = {
@@ -115,6 +115,7 @@ def start(
         started_info["pid"] = result.get("pid")
         session.serve = ServeRecord(
             port=request.port,
+            dir=mgr.dir,
             model=spec.model_id(model),
             backend=backend,
             instance=result["instance"],
@@ -189,7 +190,7 @@ def health(rt: Runtime, session: Session, *, timeout: float = 10.0) -> dict:
     """Inspect the recorded worker health, accounting for busy shared kernels."""
     if not session.serve:
         raise KglError("no model server recorded; run `kgl serve start` first")
-    mgr = ServeManager(rt, session.serve.port)
+    mgr = ServeManager(rt, session.serve.port, record=session.serve)
     kernel = rt.client.get_kernel(session.kernel_id)
     busy = kernel.get("execution_state") == "busy"
     if busy and (rt.settings.control_kernel_id or session.control_kernel_id) in (None, session.kernel_id):
@@ -215,7 +216,7 @@ def stop(
     if session.serve and session.serve.instance and session.serve.instance != instance:
         raise ServeError("recorded server instance differs from requested instance", code="instance_mismatch")
     target_port = port if port is not None else (session.serve.port if session.serve else 8000)
-    mgr = ServeManager(rt, target_port)
+    mgr = ServeManager(rt, target_port, record=session.serve)
     try:
         reply = mgr.stop(instance)
     except ConnectionLost as exc:
@@ -225,9 +226,9 @@ def stop(
         return StopResult(status="unconfirmed", pid=None, instance=instance,
                           detail=str(exc), error_code="timeout")
     except ServeError as exc:
-        if exc.code == "timeout":
+        if exc.code in ("timeout", "outcome_unknown"):
             return StopResult(status="unconfirmed", pid=None, instance=instance,
-                              detail=str(exc), error_code="timeout")
+                              detail=str(exc), error_code=exc.code)
         raise
 
     if reply.get("stopped") is not True:

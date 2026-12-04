@@ -14,6 +14,7 @@ from typing import Callable
 import zipfile
 
 from ..backends import DEFAULT_BACKEND, OPTIONS, backend_spec
+from ..core.state import ServeRecord
 from ..core.errors import KglError, ServeError
 from ..remote import SERVE_HEALTH, SERVE_LOGS, SERVE_START, SERVE_STOP
 from ..transport.runtime import Runtime
@@ -42,9 +43,10 @@ def _write_gateway(path: Path) -> None:
 
 
 class ServeManager:
-    def __init__(self, rt: Runtime, port: int = 8000) -> None:
+    def __init__(self, rt: Runtime, port: int = 8000, *, record: ServeRecord | None = None) -> None:
         self.rt, self.port = rt, port
-        self.dir = posixpath.join(rt.settings.workdir, ".kgl")
+        self.record = record if record is not None else rt.session.serve
+        self.dir = (self.record.dir if self.record else None) or posixpath.join(rt.settings.workdir, ".kgl")
 
     def start(self, model: str, backend: str = DEFAULT_BACKEND, dtype: str = "float16",
               wait: bool = True, wait_timeout: float = 900.0,
@@ -157,6 +159,9 @@ class ServeManager:
                 control.close()
         if r.get("error_code"):
             raise ServeError(str(r.get("error") or r["error_code"]), code=str(r["error_code"]))
+        if r.get("pid") is None and self.record and not self.record.dir:
+            raise ServeError("cannot confirm absence without the recorded worker directory",
+                             code="outcome_unknown")
         return r
 
     def logs(self, n: int = 50) -> list[str]:

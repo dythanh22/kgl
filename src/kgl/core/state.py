@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import tempfile
 import time
 import uuid
@@ -28,11 +27,8 @@ def redact_url(url: str) -> str:
     return f"{sp.scheme}://{authority}" + ("/…" if sp.path or sp.query else "")
 
 
-_SENSITIVE = re.compile(r"(?i)(token|cookie|authorization)")
-
-
 def redact_headers(headers: dict[str, str]) -> dict[str, str]:
-    return {k: ("<hidden>" if _SENSITIVE.search(k) else v) for k, v in headers.items()}
+    return dict.fromkeys(headers, "<hidden>")
 
 
 @dataclass

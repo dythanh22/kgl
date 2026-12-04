@@ -53,8 +53,7 @@ def status(a, rt, s, store):
 @with_runtime
 def stop(a, rt, s, store):
     if not s.serve:
-        print(json.dumps(ServeManager(rt).stop()))
-        return EXIT_OK
+        raise KglError("no model server recorded")
     if not s.serve.instance:
         # Legacy compatibility path for session records saved without an instance ID.
         mgr = ServeManager(rt, s.serve.port)

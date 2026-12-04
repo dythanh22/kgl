@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+from urllib.parse import urlsplit
 
 from ...client.serve_manager import ServeManager
 from ...core.config import Settings
@@ -83,6 +84,13 @@ def cmd_connect(a, st: Settings, store: SessionStore) -> int:
         dedicated = True
     sess = Session(base_url=url, kernel_id=kernel["id"], headers=headers,
                    control_kernel_id=st.control_kernel_id, dedicated_kernel=dedicated)
+    if prior and prior.kernel_id == sess.kernel_id:
+        old, new = urlsplit(prior.base_url), urlsplit(url)
+        if (old.scheme, old.netloc, old.path.rstrip("/")) == (new.scheme, new.netloc, new.path.rstrip("/")):
+            sess.serve = prior.serve
+            sess.llama_manifest = prior.llama_manifest
+            sess.dedicated_kernel = prior.dedicated_kernel
+            sess.control_kernel_id = st.control_kernel_id or prior.control_kernel_id
     print(f"selected: {redact_url(url)} kernel={kernel['id'][:8]} "
           f"state={kernel.get('execution_state', '?')}")
     rt = Runtime(sess, st)
