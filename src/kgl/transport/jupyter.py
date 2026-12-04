@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from ..core.errors import AuthError, ConnectionLost, KernelGone, KglError
+from ..core.errors import SubmittedTimeout, AuthError, ConnectionLost, KernelGone, KglError
 from ..core.state import redact_url
 from .ws import WebSocket
 
@@ -173,9 +173,9 @@ class KernelChannel:
                 check_client()
             now = time.monotonic()
             if total_timeout is not None and now - start >= total_timeout:
-                raise TimeoutError(f"execution exceeded {total_timeout:g}s; outcome unknown")
+                raise SubmittedTimeout(f"execution exceeded {total_timeout:g}s; outcome unknown")
             if idle_timeout is not None and now - last_msg >= idle_timeout:
-                raise TimeoutError(f"no execution messages for {idle_timeout:g}s; outcome unknown")
+                raise SubmittedTimeout(f"no execution messages for {idle_timeout:g}s; outcome unknown")
             if got_idle and not got_reply and idle_at is not None and now - idle_at >= 5:
                 raise ConnectionLost("missing execute_reply; execution outcome unknown", sent=True)
             if now >= next_ping:
@@ -188,7 +188,7 @@ class KernelChannel:
                 try:
                     self.ws.ping(min(30, ping_interval))
                 except TimeoutError as e:
-                    raise TimeoutError("execution deadline exceeded; outcome unknown") from e
+                    raise SubmittedTimeout("execution deadline exceeded; outcome unknown") from e
                 except ConnectionLost as e:
                     raise ConnectionLost(str(e), sent=True) from e
                 next_ping = now + ping_interval

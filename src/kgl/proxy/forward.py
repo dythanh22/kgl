@@ -1,19 +1,30 @@
 """Buffered HTTP forwarding to a single loopback service on the notebook."""
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from ..client.files import download_file, upload_file
-from ..core.errors import ConnectionLost, KernelGone, KglError
+from ..core.errors import ConnectionLost, KernelGone, KglError, SubmittedTimeout
 from ..remote.templates import FORWARD
 from .security import validate_bind, validate_host_origin
 
 log = logging.getLogger(__name__)
 DEFAULT_UPSTREAM_TIMEOUT = 90.0
 DEFAULT_RUNTIME_TIMEOUT = 100.0
+
+
+class ForwardError(KglError):
+    def __init__(self, message, status=503, *, code=None):
+        super().__init__(message, code=code)
+        self.status = status
+
+
+class ForwardOutcomeUnknown(ForwardError):
+    default_code = "outcome_unknown"
 
 
 def end_to_end(headers):
@@ -41,21 +52,46 @@ def exchange(rt, port, method, path, headers, body, *,
     with TemporaryDirectory() as tmp:
         local = Path(tmp) / "body"
         large = len(body) > chunk
-        result = None
+        cleanup = large
         try:
             if large:
                 local.write_bytes(body)
-                upload_file(rt, local, remote + ".in")
-            result = rt.call(FORWARD, timeout=runtime_timeout, PORT=port, METHOD=method, PATH=path, HEADERS=headers,
-                             BODY="" if large else base64.b64encode(body).decode(), FILE=remote + ".in" if large else "",
-                             RESULT=remote + ".out", LIMIT=rt.settings.request_bytes, CHUNK=chunk,
-                             TIMEOUT=upstream_timeout)
+                try:
+                    upload_file(rt, local, remote + ".in")
+                except (TimeoutError, ConnectionLost) as exc:
+                    raise ForwardError("body upload interrupted before forwarding was submitted",
+                                       status=504 if isinstance(exc, TimeoutError) else 503,
+                                       code="request_not_sent") from exc
+            cleanup = True
+            try:
+                result = rt.call(FORWARD, timeout=runtime_timeout, PORT=port, METHOD=method, PATH=path, HEADERS=headers,
+                                 BODY="" if large else base64.b64encode(body).decode(), FILE=remote + ".in" if large else "",
+                                 RESULT=remote + ".out", LIMIT=rt.settings.request_bytes, CHUNK=chunk,
+                                 TIMEOUT=upstream_timeout)
+            except SubmittedTimeout as exc:
+                raise ForwardOutcomeUnknown("deadline expired after forwarding was submitted", status=504) from exc
+            except TimeoutError as exc:
+                cleanup = large
+                raise ForwardError("deadline expired before forwarding was submitted", status=504,
+                                   code="request_not_sent") from exc
+            except ConnectionLost as exc:
+                if exc.sent:
+                    raise ForwardOutcomeUnknown("forwarded request may have reached the service") from exc
+                cleanup = large
+                raise ForwardError("connection lost before forwarding was submitted",
+                                   code="request_not_sent") from exc
+            cleanup = large or result.get("file")
             if result.get("timeout"):
-                raise TimeoutError(f"upstream HTTP request timed out after {upstream_timeout:g}s")
+                raise ForwardOutcomeUnknown(f"upstream HTTP request timed out after {upstream_timeout:g}s", status=504)
             if result.get("oversize"):
                 raise KglError("upstream response exceeds the configured limit")
             if result.get("file"):
-                download_file(rt, remote + ".out", local)
+                try:
+                    download_file(rt, remote + ".out", local)
+                except TimeoutError as exc:
+                    raise ForwardOutcomeUnknown("service responded but its body timed out", status=504) from exc
+                except ConnectionLost as exc:
+                    raise ForwardOutcomeUnknown("service responded but the response body was lost") from exc
                 data = local.read_bytes()
             else:
                 data = base64.b64decode(result["body"], validate=True)
@@ -65,7 +101,7 @@ def exchange(rt, port, method, path, headers, body, *,
                                         if k.lower() == "content-length" and v.isdigit())
             return result["status"], response_headers, data
         finally:
-            if large or result is None or result.get("file"):
+            if cleanup:
                 try:
                     rt.call("from pathlib import Path\nfor p in __PATHS__: Path(p).unlink(missing_ok=True)\n_emit({})",
                             timeout=5, idempotent=True, PATHS=[remote + ".in", remote + ".out"])
@@ -113,6 +149,15 @@ def make_forward_server(rt, remote_port, host, port, *,
                     rt, remote_port, self.command, self.path, headers, body,
                     timeout=runtime_timeout, upstream_timeout=upstream_timeout,
                 )
+            except ForwardError as exc:
+                data = json.dumps({"error": {"code": exc.code, "message": str(exc)}}).encode()
+                self.send_response(exc.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
             except (ConnectionLost, KernelGone):
                 return self.send_error(503, "notebook unavailable")
             except TimeoutError:

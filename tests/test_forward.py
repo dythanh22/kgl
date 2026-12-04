@@ -2,8 +2,12 @@
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import json
 import threading
 import time
+from unittest.mock import patch
+
+from kgl.core.errors import ConnectionLost, SubmittedTimeout
 
 from kgl.proxy.forward import make_forward_server
 from .support import FakeEnvTest
@@ -97,11 +101,45 @@ class ForwardTests(FakeEnvTest):
         self.assertEqual(self.slow_post_hits, 1)
 
         # Above configured 0.4s upstream timeout -> 504 and POST is NOT retried
-        status, _, _ = self.post(b"too-slow", path="/slow", **{"X-Delay": "0.8"})
+        status, _, body = self.post(b"too-slow", path="/slow", **{"X-Delay": "0.8"})
         self.assertEqual(status, 504)
+        self.assertEqual(json.loads(body)["error"]["code"], "outcome_unknown")
         self.assertEqual(self.slow_post_hits, 2)
 
+    def test_outer_deadline_before_and_after_dispatch(self):
+        proxy = make_forward_server(self.rt, self.upstream.server_port, "127.0.0.1", 0,
+                                    upstream_timeout=3, runtime_timeout=0.5)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        with patch.object(self, "proxy", proxy):
+            with self.rt._lock:
+                status, _, body = self.post(path="/slow")
+            self.assertEqual(status, 504)
+            self.assertEqual(json.loads(body)["error"]["code"], "request_not_sent")
+            self.assertEqual(self.slow_post_hits, 0)
+            status, _, body = self.post(path="/slow", **{"X-Delay": "1"})
+            self.assertEqual(status, 504)
+            self.assertEqual(json.loads(body)["error"]["code"], "outcome_unknown")
+            self.assertEqual(self.slow_post_hits, 1)
+
+    def test_large_post_upload_failure_never_reaches_service(self):
+        payload = bytes(self.settings.chunk_kb * 1024 + 1)
+        for error, expected in [(SubmittedTimeout("upload timeout"), 504),
+                                (ConnectionLost("upload reply lost", sent=True), 503)]:
+            with self.subTest(error=error), patch("kgl.proxy.forward.upload_file", side_effect=error):
+                status, _, body = self.post(payload, path="/slow")
+                self.assertEqual(status, expected)
+                self.assertEqual(json.loads(body)["error"]["code"], "request_not_sent")
+                self.assertEqual(self.slow_post_hits, 0)
+
     def test_connection_loss_returns_error_and_next_request_succeeds(self):
+        with patch.object(self.rt, "call", side_effect=ConnectionLost("connection unavailable")):
+            status, _, body = self.post()
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body)["error"]["code"], "request_not_sent")
         self.server.fail_next_execute = True
-        self.assertEqual(self.post()[0], 503)
+        status, _, body = self.post()
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body)["error"]["code"], "outcome_unknown")
         self.assertEqual(self.post()[0], 201)

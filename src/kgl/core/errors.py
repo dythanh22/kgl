@@ -58,3 +58,7 @@ class ExecutionError(KglError):
 
 class ServeError(KglError):
     """Model server (on the VM) failed to start / answer."""
+
+
+class SubmittedTimeout(TimeoutError):
+    """The kernel request was sent before the deadline expired."""
