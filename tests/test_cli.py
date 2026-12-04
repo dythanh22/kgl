@@ -153,6 +153,31 @@ class CliTests(FakeEnvTest):
         self.assertEqual(self.kgl("stop", "--kill-kernel")[0], 0)
         self.assertIsNone(store.load())
 
+    def test_status_reports_worker_identity_independently_of_connection(self):
+        self.kgl("connect", "--proxy-url", self.server.url)
+        store = SessionStore(Path(self.home))
+        session = store.load()
+        session.serve = ServeRecord(8000, "echo", "echo", instance="recorded")
+        store.save(session)
+        for kernel, instance, expected in [("idle", "recorded", "ready"), ("idle", "other", "wrong_instance"),
+                                          ("busy", "recorded", "busy")]:
+            for args in [("status", "--json"), ("serve", "status")]:
+                with mock.patch("kgl.transport.jupyter.JupyterClient.get_kernel",
+                                return_value={"execution_state": kernel}) as rest, \
+                     mock.patch("kgl.cli.commands.session._probe", return_value={}), \
+                     mock.patch("kgl.client.serve_manager.ServeManager.health",
+                                return_value={"state": "ready", "health": {"instance": instance,
+                                              "model": "echo", "backend": "echo"}}) as probe:
+                    rc, out, _ = self.kgl(*args)
+                    self.assertEqual(rc, 0)
+                    status = json.loads(out)
+                    if args[0] == "status":
+                        self.assertEqual(status["connection"], "ok")
+                        status = status["serve"]
+                    self.assertEqual(status["state"], expected)
+                    rest.assert_called_once()
+                    self.assertEqual(probe.call_count, int(kernel != "busy"))
+
     def test_status_only_lists_custom_header_names(self):
         self.assertEqual(self.kgl("connect", "--proxy-url", self.server.url,
                                   "--header", "X-API-Key: fixture-secret")[0], 0)

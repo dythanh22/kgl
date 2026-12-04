@@ -6,6 +6,8 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import socket
 import tempfile
 import unittest
@@ -329,6 +331,65 @@ class WorkerLifecycleTests(FakeEnvTest):
                 self.assertNotEqual(cli_main(["serve", "stop"]), 0)
                 stop.assert_not_called()
         self.assertEqual(ServeManager(self.rt, self.port).health()["state"], "down")
+
+    def test_recover_lost_creation_reply_from_fresh_cli(self):
+        req = StartRequest(backend="echo", port=self.port)
+        call = self.rt.call
+
+        def lose_reply(*args, **kwargs):
+            result = call(*args, **kwargs)
+            if result.get("started"):
+                raise ConnectionLost("lost creation reply", sent=True)
+            return result
+
+        with patch.object(self.rt, "call", side_effect=lose_reply), self.assertRaises(ConnectionLost):
+            start_worker(self.rt, self.store, self.session, req)
+        metadata = Path(self.workdir) / ".kgl/serve.json"
+        original = json.loads(metadata.read_text())
+        self.assertEqual(self.store.load().serve.instance, original["instance"])
+        env = dict(os.environ, KGL_HOME=self.home, KGL_WORKDIR=self.workdir)
+        subprocess.run([sys.executable, "-m", "kgl", "serve", "start", "--backend", "echo",
+                        "--port", str(self.port)], env=env, check=True, timeout=20)
+        self.assertEqual(json.loads(metadata.read_text()), original)
+        self.assertEqual(self.store.load().serve.state, "ready")
+
+    def test_overlapping_starts_report_one_creator(self):
+        program = """
+import json, sys
+from kgl import Runtime, SessionStore, Settings, StartRequest, start_worker
+
+settings = Settings.from_env()
+store = SessionStore(settings.home)
+session = store.load()
+print("loaded", flush=True)
+input()
+rt = Runtime(session, settings)
+try:
+    result = start_worker(rt, store, session, StartRequest(backend="echo", port=int(sys.argv[1])))
+    print(json.dumps([result.instance, result.pid, result.started]))
+finally:
+    rt.close()
+"""
+        env = dict(os.environ, KGL_HOME=self.home, KGL_WORKDIR=self.workdir)
+        processes = []
+        try:
+            for _ in range(2):
+                proc = subprocess.Popen([sys.executable, "-c", program, str(self.port)], env=env,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                processes.append(proc)
+                self.assertEqual(proc.stdout.readline().strip(), "loaded")
+            for proc in processes:
+                proc.stdin.write("\n")
+                proc.stdin.flush()
+            results = [json.loads(proc.communicate(timeout=20)[0]) for proc in processes]
+            self.assertEqual(results[0][:2], results[1][:2])
+            self.assertEqual(sorted(result[2] for result in results), [False, True])
+        finally:
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+
 
     def test_health_ready_busy_and_wrong_instance(self):
         req = StartRequest(backend="echo", port=self.port, wait=True, wait_timeout=15)

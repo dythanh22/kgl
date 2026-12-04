@@ -32,8 +32,10 @@ else:
             ready = True
         if not ready:
             _emit({"need_gateway": True})
+        elif not __REQUEST_INSTANCE__:
+            _emit({"need_instance": True})
         else:
-            instance = uuid.uuid4().hex
+            instance = __REQUEST_INSTANCE__
             cmd = [sys.executable, str(gw)] + args + ["--instance", instance]
             with (d / "serve.log").open("ab") as lf:
                 p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

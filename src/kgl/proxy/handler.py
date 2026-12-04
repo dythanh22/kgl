@@ -11,6 +11,7 @@ import socket
 import threading
 import time
 
+from ..client.worker import matches_worker
 from ..client.infer import infer_chat
 from ..client.serve_manager import ServeManager
 from ..core.errors import ConnectionLost, KernelGone, KglError
@@ -111,18 +112,12 @@ def make_proxy_handler(rt: Runtime, port: int, model_name: str, api_key: str | N
             health = result.get("health", {})
             uptime = result.pop("container_uptime_s", None)
             result["approx_session_remaining_s"] = rt.settings.approx_session_remaining(uptime)
-            matches = (health.get("model") == model_name
-                       and (not expected or (health.get("backend") == expected.backend
-                                             and health.get("instance") == expected.instance
-                                             and (not expected.alias or (
-                                                 health.get("alias") == expected.alias
-                                                 and health.get("quant") == expected.quant)))))
+            matches = matches_worker(health, expected, model_name)
             last_health = (time.monotonic(), health, uptime) if matches else None
-            if result["state"] == "ready":
-                if not matches:
-                    result["state"] = "wrong_instance"
-                elif not backend_spec(health.get("backend")).proxy_ready(health):
-                    result["state"] = "unavailable"
+            if health and not matches:
+                result["state"] = "wrong_instance"
+            elif result["state"] == "ready" and not backend_spec(health.get("backend")).proxy_ready(health):
+                result["state"] = "unavailable"
             return (200 if result["state"] == "ready" else 503), result
 
         def _readiness_error(self, exc, error_type):

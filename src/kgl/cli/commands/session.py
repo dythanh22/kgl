@@ -7,6 +7,7 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+from ...client.worker import health as worker_health
 from ...client.serve_manager import ServeManager
 from ...core.config import Settings
 from ...core.errors import AuthError, ConnectionLost, KernelGone, KglError
@@ -121,8 +122,7 @@ def cmd_status(a, st: Settings, store: SessionStore) -> int:
         if remaining is not None:
             out["approx_session_remaining_s"] = remaining
         if s.serve:
-            out["serve"] = ({"state": "busy", "instance": s.serve.instance}
-                            if out["kernel"] == "busy" else ServeManager(rt, s.serve.port).health())
+            out["serve"] = worker_health(rt, s, kernel_state=out["kernel"])
     except (ConnectionLost, AuthError, KernelGone) as e:
         out["connection"] = f"LOST: {e}"
     finally:

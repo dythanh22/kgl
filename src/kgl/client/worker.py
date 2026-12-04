@@ -6,7 +6,8 @@ Public entry points are re-exported from ``kgl``: ``StartRequest``,
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import fcntl
 import logging
 from pathlib import Path
 from typing import Callable, Literal
@@ -88,6 +89,21 @@ def start(
     output: Callable[[str, str], None] | None = None,
 ) -> StartResult:
     """Start or reuse a VM worker, recording ownership and state in ``store``."""
+    with (store.home / "worker-start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = store.load()
+            if not current or (current.kernel_id, current.connected_at, current.base_url) != (
+                    session.kernel_id, session.connected_at, session.base_url):
+                raise KglError("session changed while waiting to start", code="session_changed")
+            session.serve, session.revision = current.serve, current.revision
+            session.llama_manifest = current.llama_manifest
+        return _start_locked(rt, store, session, request, on_start, progress, output)
+
+
+def _start_locked(rt, store, session, request, on_start, progress, output):
     mgr = ServeManager(rt, request.port, record=session.serve)
     backend = request.backend or (DEFAULT_GGUF_BACKEND if request.preset or request.hf_repo else DEFAULT_BACKEND)
     spec = backend_spec(backend)
@@ -109,26 +125,26 @@ def start(
 
     started_info: dict[str, object] = {}
 
+    def save_instance(instance, state):
+        record = ServeRecord(port=request.port, dir=mgr.dir, model=spec.model_id(model), backend=backend,
+                             instance=instance, state=state, **options.get("settings", {}))
+        updated = replace(session, serve=record)
+        store.save(updated, expected=session)
+        session.serve, session.revision = record, updated.revision
+
     def record_start(result: dict) -> None:
         started_info["instance"] = result["instance"]
-        started_info["started"] = bool(result.get("started"))
+        recovered = (session.serve and session.serve.state == "pending"
+                     and session.serve.instance == result["instance"])
+        started_info["started"] = bool(result.get("started") or recovered)
         started_info["pid"] = result.get("pid")
-        session.serve = ServeRecord(
-            port=request.port,
-            dir=mgr.dir,
-            model=spec.model_id(model),
-            backend=backend,
-            instance=result["instance"],
-            state="starting",
-            **options.get("settings", {}),
-        )
-        store.save(session, expected=session)
+        save_instance(result["instance"], "starting")
         if on_start:
             on_start(
                 session,
                 StartResult(
                     instance=result["instance"],
-                    started=bool(result.get("started")),
+                    started=started_info["started"],
                     state="starting",
                     health=None,
                     pid=result.get("pid"),
@@ -145,6 +161,7 @@ def start(
         require_gpu=request.require_gpu,
         options=options,
         on_start=record_start,
+        before_create=lambda instance: save_instance(instance, "pending"),
     )
     instance = str(started_info.get("instance") or raw.get("instance") or (raw.get("health") or {}).get("instance") or "")
     was_started = bool(started_info.get("started", raw.get("started")))
@@ -186,18 +203,28 @@ def start(
     )
 
 
-def health(rt: Runtime, session: Session, *, timeout: float = 10.0) -> dict:
+def matches_worker(health, record, model):
+    if health.get("model") != model:
+        return False
+    if record is None:
+        return True
+    if health.get("backend") != record.backend or (record.instance and health.get("instance") != record.instance):
+        return False
+    return not record.alias or (health.get("alias"), health.get("quant")) == (record.alias, record.quant)
+
+
+def health(rt: Runtime, session: Session, *, timeout: float = 10.0, kernel_state: str | None = None) -> dict:
     """Inspect the recorded worker health, accounting for busy shared kernels."""
     if not session.serve:
         raise KglError("no model server recorded; run `kgl serve start` first")
     mgr = ServeManager(rt, session.serve.port, record=session.serve)
-    kernel = rt.client.get_kernel(session.kernel_id)
-    busy = kernel.get("execution_state") == "busy"
+    if kernel_state is None:
+        kernel_state = rt.client.get_kernel(session.kernel_id).get("execution_state")
+    busy = kernel_state == "busy"
     if busy and (rt.settings.control_kernel_id or session.control_kernel_id) in (None, session.kernel_id):
         return {"state": "busy", "instance": session.serve.instance}
     result = mgr.health(timeout=timeout)
-    expected = session.serve.instance
-    if expected and result.get("health") and result["health"].get("instance") != expected:
+    if result.get("health") and not matches_worker(result["health"], session.serve, session.serve.model):
         result["state"] = "wrong_instance"
     return result
 

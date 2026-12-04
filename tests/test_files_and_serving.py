@@ -243,6 +243,10 @@ class ServeTests(FakeEnvTest):
                     code, body = get()
                     self.assertEqual((code, body["state"], body["approx_session_remaining_s"]), (200, "ready", None))
 
+                    probe.side_effect = lambda **kwargs: {"state": "ready", "health": dict(health, instance="other")}
+                    code, body = get()
+                    self.assertEqual((code, body["state"]), (503, "wrong_instance"))
+
                     probe.side_effect = KernelGone("kernel disconnected")
                     code, body = get()
                     self.assertEqual((code, body["state"], body["approx_session_remaining_s"]),

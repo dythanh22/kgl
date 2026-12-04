@@ -12,6 +12,7 @@ import tempfile
 import time
 from typing import Callable
 import zipfile
+import uuid
 
 from ..backends import DEFAULT_BACKEND, OPTIONS, backend_spec
 from ..core.state import ServeRecord
@@ -51,7 +52,8 @@ class ServeManager:
     def start(self, model: str, backend: str = DEFAULT_BACKEND, dtype: str = "float16",
               wait: bool = True, wait_timeout: float = 900.0,
               progress: Callable[[str], None] | None = None, require_gpu: bool = False,
-              options: dict | None = None, on_start: Callable[[dict], None] | None = None) -> dict:
+              options: dict | None = None, on_start: Callable[[dict], None] | None = None,
+              before_create: Callable[[str], None] | None = None) -> dict:
         say = progress or (lambda s: None)
         spec = backend_spec(backend)
         options = options or {}
@@ -75,11 +77,21 @@ class ServeManager:
             gateway = Path(directory) / "serve.pyz"
             _write_gateway(gateway)
             gateway_sha = hashlib.sha256(gateway.read_bytes()).hexdigest()
-            r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args, GATEWAY_SHA=gateway_sha)
+            instance = None if before_create else uuid.uuid4().hex
+
+            def launch():
+                return self.rt.call(SERVE_START, DIR=self.dir, ARGS=args, GATEWAY_SHA=gateway_sha,
+                                    REQUEST_INSTANCE=instance)
+
+            r = launch()
             if r.get("need_gateway"):
                 staged = posixpath.join(self.dir, f"serve-{gateway_sha}.pyz")
                 upload_file(self.rt, gateway, staged)
-                r = self.rt.call(SERVE_START, DIR=self.dir, ARGS=args, GATEWAY_SHA=gateway_sha)
+                r = launch()
+            if r.get("need_instance"):
+                instance = uuid.uuid4().hex
+                before_create(instance)
+                r = launch()
         if r.get("need_gateway"):
             raise ServeError("gateway SHA-256 could not be verified after upload",
                              code="checksum_mismatch")
