@@ -89,6 +89,18 @@ def open_pidfd(pid):
     return fd
 
 
+def send_pidfd_signal(fd, sig):
+    if hasattr(signal, "pidfd_send_signal"):
+        signal.pidfd_send_signal(fd, sig)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "pidfd_send_signal"):
+        raise RuntimeError("Stopping the proxy requires Linux pidfd_send_signal support")
+    if libc.pidfd_send_signal(fd, sig, None, 0) < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def listener():
     lines = subprocess.check_output(["ss", "-Hltnp", f"sport = :{PORT}"], text=True).splitlines()
     if not lines:
@@ -177,7 +189,7 @@ def manage(home, worker, from_home=None, *, replace_only=None, env=None):
                     raise RuntimeError("Previous session proxy recovered during the handoff")
             if listener() != pid:
                 raise RuntimeError("Port 8001 changed owner during readiness check")
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            send_pidfd_signal(fd, signal.SIGTERM)
             poll = select.poll()
             poll.register(fd, select.POLLIN)
             if not poll.poll(5000):
@@ -228,7 +240,7 @@ def stop_owned(home, pid, birth):
             check_owner(pid, home)
             if process_birth(pid) != birth or listener() != pid:
                 raise RuntimeError("Proxy identity changed")
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
+            send_pidfd_signal(fd, signal.SIGTERM)
             poll = select.poll()
             poll.register(fd, select.POLLIN)
             if not poll.poll(5000):

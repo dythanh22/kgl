@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · Tiếng Việt
 
+## 0.2.0rc2
+
+- Kết nối lại cùng kernel giữ danh tính worker. Các lệnh kiểm tra trạng thái phát hiện sai instance. Sau khi mất phản hồi khởi động, lần thử lại có thể tìm đúng tiến trình đang chạy.
+- Forward phân biệt POST hết hạn trước và sau khi gửi. Ứng dụng có thể dựa vào mã lỗi để quyết định có cần đối soát trước khi gửi lại.
+- KGL đối chiếu metadata của repo khi chọn GGUF. Đầu ra chẩn đoán ẩn giá trị header tùy chỉnh.
+- Launcher desktop báo tiến độ chờ cấp GPU và giữ thông tin phục hồi khi bị gián đoạn.
+
 ## 0.2.0rc1
 
 - Truyền đường dẫn preset hoặc đặt `NAME.json` trong thư mục hiện tại. Các bản trước có dò tên ngắn trong thư mục con của `examples/`. Preset và manifest llama cũ thiếu trường `schema` được đọc theo v1.

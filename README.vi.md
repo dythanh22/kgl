@@ -13,7 +13,7 @@ python -m pip install .
 kgl --version
 ```
 
-Nếu đã có file wheel, dùng `python -m pip install /path/to/kgl-0.2.0rc1-py3-none-any.whl`. Sau khi cài, bạn có thể gọi CLI từ bất kỳ thư mục nào.
+Nếu đã có file wheel, dùng `python -m pip install /path/to/kgl-0.2.0rc2-py3-none-any.whl`. Sau khi cài, bạn có thể gọi CLI từ bất kỳ thư mục nào.
 
 1. Mở notebook Kaggle và bật GPU nếu mô hình cần.
 2. Trong **Run → Kaggle Jupyter Server → Manually Connect**, sao chép **VS Code Compatible URL**.

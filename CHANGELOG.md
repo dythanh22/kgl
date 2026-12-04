@@ -2,6 +2,13 @@
 
 English · [Tiếng Việt](CHANGELOG.vi.md)
 
+## 0.2.0rc2
+
+- Reconnecting to the same kernel preserves worker identity. Worker status checks detect mismatched instances, and retrying a lost start response can recover the running process.
+- Forward reports whether a timed-out POST was submitted. Callers can use the error code to decide when to reconcile before retrying.
+- GGUF selection verifies repository metadata. Diagnostic status output hides custom header values.
+- The optional desktop launcher reports pending GPU allocation and preserves recovery information after interruption.
+
 ## 0.2.0rc1
 
 - Pass an explicit preset path or put NAME.json in the current directory. Short names previously searched examples subdirectories. Existing presets and llama manifests without a schema field are read as v1.

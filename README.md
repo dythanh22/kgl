@@ -13,7 +13,7 @@ python -m pip install .
 kgl --version
 ```
 
-If you received the built wheel, install it directly with `python -m pip install /path/to/kgl-0.2.0rc1-py3-none-any.whl`. The CLI then works from any directory.
+If you received the built wheel, install it directly with `python -m pip install /path/to/kgl-0.2.0rc2-py3-none-any.whl`. The CLI then works from any directory.
 
 1. Start your Kaggle notebook and enable a GPU if your model needs one.
 2. In **Run → Kaggle Jupyter Server → Manually Connect**, copy the **VS Code Compatible URL**.

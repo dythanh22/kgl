@@ -27,6 +27,13 @@ class QwenProxyTests(unittest.TestCase):
             "alias": self.worker.alias, "quant": self.worker.quant,
         }}
 
+    def test_pidfd_signal_on_current_process(self):
+        fd = proxy.open_pidfd(os.getpid())
+        try:
+            proxy.send_pidfd_signal(fd, 0)
+        finally:
+            os.close(fd)
+
     def test_foreign_listener_remains_reachable(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -44,7 +51,7 @@ class QwenProxyTests(unittest.TestCase):
                              (self.ready(), False)]:
             with self.subTest(busy=busy), patch.object(proxy, "listener", return_value=os.getpid()), \
                     patch.object(proxy, "check_owner"), patch.object(proxy, "probe", return_value=result), \
-                    patch.object(proxy.signal, "pidfd_send_signal") as send:
+                    patch.object(proxy, "send_pidfd_signal") as send:
                 if busy:
                     with self.assertRaisesRegex(RuntimeError, "busy"):
                         proxy.manage(Path.cwd(), self.worker)
@@ -57,7 +64,7 @@ class QwenProxyTests(unittest.TestCase):
                 patch.object(proxy, "check_owner"), patch.object(proxy, "probe", return_value=(
                     503, {"state": "wrong_instance", "health": {"model": self.worker.model, "instance": "target"}})), \
                 patch.object(proxy, "target_ready", side_effect=RuntimeError("not ready")) as target_ready, \
-                patch.object(proxy.signal, "pidfd_send_signal") as send:
+                patch.object(proxy, "send_pidfd_signal") as send:
             with self.assertRaisesRegex(RuntimeError, "not ready"):
                 proxy.manage(Path.cwd(), self.worker)
             target_ready.assert_called_once_with(self.worker)
@@ -67,7 +74,7 @@ class QwenProxyTests(unittest.TestCase):
         with patch.object(proxy, "listener", return_value=os.getpid()), \
                 patch.object(proxy, "check_owner"), patch.object(proxy, "probe", return_value=self.ready("old")), \
                 patch.object(proxy, "target_ready", side_effect=RuntimeError("not ready")), \
-                patch.object(proxy.signal, "pidfd_send_signal") as send:
+                patch.object(proxy, "send_pidfd_signal") as send:
             with self.assertRaisesRegex(RuntimeError, "not ready"):
                 proxy.manage(Path.cwd(), self.worker)
             send.assert_not_called()
@@ -83,7 +90,7 @@ class QwenProxyTests(unittest.TestCase):
                     patch.object(proxy, "check_owner", return_value=previous), \
                     patch.object(proxy, "probe", return_value=report), \
                     patch.object(proxy, "target_ready", side_effect=RuntimeError("not ready")), \
-                    patch.object(proxy.signal, "pidfd_send_signal") as send:
+                    patch.object(proxy, "send_pidfd_signal") as send:
                 with self.assertRaisesRegex(RuntimeError, error):
                     proxy.manage(home, self.worker, previous)
                 send.assert_not_called()
@@ -102,7 +109,7 @@ class QwenProxyTests(unittest.TestCase):
                     patch.object(proxy, "target_ready") as ready, \
                     patch.object(proxy, "open_pidfd", return_value=42), \
                     patch.object(proxy.os, "close"), \
-                    patch.object(proxy.signal, "pidfd_send_signal") as send, \
+                    patch.object(proxy, "send_pidfd_signal") as send, \
                     patch.object(proxy.select, "poll") as poll, \
                     patch.object(proxy.subprocess, "Popen", return_value=child):
                 poll.return_value.poll.return_value = [(42, proxy.select.POLLIN)]
@@ -120,7 +127,7 @@ class QwenProxyTests(unittest.TestCase):
                 patch.object(proxy, "probe", side_effect=[
                     (503, {"state": "connection_lost"}), self.ready("old")]), \
                 patch.object(proxy, "target_ready"), \
-                patch.object(proxy.signal, "pidfd_send_signal") as send:
+                patch.object(proxy, "send_pidfd_signal") as send:
             with self.assertRaisesRegex(RuntimeError, "recovered"):
                 proxy.manage(Path("/new"), self.worker, previous)
             send.assert_not_called()
@@ -186,7 +193,7 @@ class QwenProxyTests(unittest.TestCase):
                 with patch.object(proxy, "PORT", addr[1]), \
                         patch.object(proxy, "Path", side_effect=patched_path), \
                         patch.dict("os.environ", {"QWEN_STATIC_DIR": str(ui)}), \
-                        patch.object(proxy.signal, "pidfd_send_signal") as send:
+                        patch.object(proxy, "send_pidfd_signal") as send:
                     with self.assertRaisesRegex(proxy.ProxyPortConflictError, "another application"):
                         proxy.manage(root, self.worker)
                     send.assert_not_called()
@@ -202,14 +209,14 @@ class QwenProxyTests(unittest.TestCase):
                     patch.object(proxy.os, "close"), \
                     patch.object(proxy, "check_owner"), \
                     patch.object(proxy, "process_birth", return_value="999999"), \
-                    patch.object(proxy.signal, "pidfd_send_signal") as send:
+                    patch.object(proxy, "send_pidfd_signal") as send:
                 with self.assertRaisesRegex(RuntimeError, "identity changed"):
                     proxy.stop_owned(home, os.getpid(), "111111")
                 send.assert_not_called()
 
     def test_stop_owned_verifies_birth_before_signalling(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(proxy, "listener", return_value=os.getpid()), \
-                patch.object(proxy, "check_owner"), patch.object(proxy.signal, "pidfd_send_signal") as send:
+                patch.object(proxy, "check_owner"), patch.object(proxy, "send_pidfd_signal") as send:
             with self.assertRaisesRegex(RuntimeError, "identity"):
                 proxy.stop_owned(Path(tmp), os.getpid(), "different")
             send.assert_not_called()
@@ -221,7 +228,7 @@ class QwenProxyTests(unittest.TestCase):
     def test_launcher_only_replaces_its_recorded_proxy(self):
         with patch.object(proxy, "listener", return_value=os.getpid()), patch.object(proxy, "check_owner"), \
                 patch.object(proxy, "probe", return_value=self.ready("old")), \
-                patch.object(proxy.signal, "pidfd_send_signal") as send:
+                patch.object(proxy, "send_pidfd_signal") as send:
             with self.assertRaisesRegex(RuntimeError, "owns port"):
                 proxy.manage(Path.cwd(), self.worker, replace_only=(0, ""))
             send.assert_not_called()

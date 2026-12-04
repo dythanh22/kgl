@@ -39,7 +39,7 @@ jobs:
               subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-q"],
                              cwd=work, env=env, check=True)
           PY
-      - run: python -m tests.wheel_smoke
+      - run: PYTHONPATH=src python -m tests.wheel_smoke
 
   desktop-extra:
     runs-on: ubuntu-latest
