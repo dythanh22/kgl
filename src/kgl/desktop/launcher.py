@@ -245,12 +245,12 @@ class Launcher:
                 self.remember_notebook(notebook)
                 rec = Record(notebook=notebook, run=uuid.uuid4().hex, source="created")
             elif action == "end-session":
-                if rec.source != "created" or rec.session_id <= 0:
+                if rec.source != "created" or not (rec.session_id or rec.operation):
                     raise LaunchError("Only GPU sessions created by this launcher can be ended automatically.")
             elif action == "detach":
                 if was_idle:
                     raise LaunchError("Select the attached notebook or attach its Jupyter URL first.")
-                if rec.source == "created" and rec.session_id > 0:
+                if rec.source == "created" and (rec.session_id or rec.operation):
                     raise LaunchError("Use end-session to stop and release the launcher-created GPU session.")
             elif was_idle or (normalized and normalized != rec.notebook):
                 raise LaunchError("Select the attached notebook or attach its Jupyter URL first.")
@@ -307,7 +307,13 @@ class Launcher:
                     if current and (current.kernel_id, current.revision) == (rec.kernel, rec.revision):
                         session_url = current.base_url
                     phase("end-session", check_cancel=False)
-                    self.kaggle.cancel(rec.session_id, rec.operation, session_url)
+                    if not rec.session_id and not self.kaggle.operation_stopped(rec.operation):
+                        rec.session_id, session_url = self.kaggle.poll(rec.operation, timeout=25)
+                        if not rec.session_id:
+                            raise LaunchError("Session ID pending. Check Kaggle and retry end-session.")
+                        self.save(rec)
+                    if rec.session_id:
+                        self.kaggle.cancel(rec.session_id, rec.operation, session_url)
                     if current is not None:
                         if (current.kernel_id, current.revision) == (rec.kernel, rec.revision):
                             self.sessions.clear(expected=current)
@@ -399,7 +405,7 @@ class Launcher:
                     except Exception:
                         rec.phase = "unknown"
                         rec.error_code = "cancel_unconfirmed"
-                elif provisioning and rec.session_id == 0 and failed == "create" and code in (
+                elif provisioning and not rec.operation and rec.session_id == 0 and failed == "create" and code in (
                     "auth_failed", "notebook_not_found", "quota_exceeded", "wrong_gpu",
                     "sdk_missing", "sdk_version", "metadata_failed", "create_rejected", "cancelled",
                 ):

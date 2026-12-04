@@ -374,6 +374,22 @@ with Launcher(sys.argv[1], None).lock():
         self.assertEqual(auto.read().phase, "idle")
         self.app.connect.assert_not_called()
 
+    def test_cancel_pending_operation_without_session_id(self):
+        sdk = Mock()
+        sdk.operation_stopped.return_value = False
+        sdk.create.return_value = ("operations/pending", 0, "")
+        sdk.poll.side_effect = KaggleAdapterError("cancelled", "cancelled")
+        launcher = Launcher(self.home, self.app, sdk)
+        with self.assertRaises(LaunchError):
+            launcher.execute("start", "owner/book")
+        self.assertEqual((launcher.read().phase, launcher.read().operation), ("unknown", "operations/pending"))
+        with self.assertRaises(LaunchError):
+            launcher.execute("detach")
+        sdk.poll.side_effect = None
+        sdk.poll.return_value = (42, "")
+        self.assertEqual(launcher.execute("end-session").phase, "idle")
+        sdk.cancel.assert_called_once_with(42, "operations/pending", "")
+
     def test_session_logs_read_only(self):
         stream = MagicMock()
         stream.iter_lines.return_value = [b"data: worker allocated", b""]

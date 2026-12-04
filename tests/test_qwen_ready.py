@@ -68,6 +68,20 @@ class QwenReadyTests(unittest.TestCase):
         self.assertEqual(result, {"code": "ok", "port": 1234})
         self.assertEqual(stderr.getvalue(), "warning before\nwarning after\n")
 
+    @unittest.skipUnless(importlib.util.find_spec("jupyter_server") and importlib.util.find_spec("ipykernel"),
+                         "requires jupyter-server and ipykernel")
+    def test_notebook_namespace_survives_preparation(self):
+        from .test_real_kernel import local_jupyter_runtime
+
+        spec = importlib.util.spec_from_file_location("qwen_ready", SCRIPT.with_name("ready.py"))
+        ready = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ready)
+        with local_jupyter_runtime() as rt:
+            rt.run("prepare = 'notebook value'", total_timeout=30, check=True)
+            ready._run_preparation(rt, SCRIPT.read_text(), '_report(code="ok")', timeout=15, quiet=True)
+            result = rt.run("print(prepare)", total_timeout=15, check=True)
+            self.assertEqual(result.text.strip(), "notebook value")
+
     def test_restore_then_reuse_recorded_port(self):
         self.assertGreater(self.prepare(), 0)
         (self.root / ".kgl").mkdir()

@@ -791,7 +791,8 @@ class KglGtkWindow(Gtk.Window):
         btns = tr["buttons"]
         phase = self.record.get("phase", "idle")
         attached = phase != "idle"
-        owns_gpu = self.record.get("source") == "created" and int(self.record.get("session_id") or 0) > 0
+        owns_gpu = self.record.get("source") == "created" and bool(
+            self.record.get("session_id") or self.record.get("operation"))
         can_start = (not attached and self.can_create) or (attached and bool(self.record.get("kernel")))
 
         enabled = {

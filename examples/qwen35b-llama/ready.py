@@ -53,7 +53,7 @@ def _report(**result):
     print("\\n" + {marker!r} + _json.dumps(result), flush=True)
 """
     _, results = rt.run_markers(
-        prelude + source + command, None if quiet else _write_output,
+        f"exec({(prelude + source + command)!r}, {{}})", None if quiet else _write_output,
         marker=marker, total_timeout=timeout, check=True, capture_output=False,
     )
     return results[-1] if results else {}
