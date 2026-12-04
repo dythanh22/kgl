@@ -23,6 +23,12 @@ Use the hidden connect prompt or pass the URL through stdin with `kgl connect --
 | Private HTTP service | The application starts and stops its VM service. kgl forward preserves upstream status and binary bodies, bounded by KGL_REQUEST_BYTES. --timeout controls the VM socket (default 90 s), with 10 s extra for the runtime call. Upload, download and cleanup have separate deadlines. |
 | GPU sessions | kgl.desktop provides KaggleSessions and inspect_sdk through the desktop extra. Attach records an existing VM. Keep the operation/session ID for a VM created through the SDK until cancellation is confirmed. |
 
+Reconnecting to the same endpoint and kernel retains the worker record. New workers record their management directory for stop across terminals. Use the original KGL_WORKDIR to reconcile older records without a directory. Status JSON masks all custom header values.
+
+When forward returns JSON with `error.code = outcome_unknown`, check the upstream operation before retrying a POST. With `--hf-repo`, KGL resolves the filename and SHA-256 from repository metadata before using an attached GGUF. Presets with a pinned name and digest support offline input verification.
+
+Cancelling an allocation with only an operation handle preserves the handle. Use `end-session` to reconcile the operation and cancel the VM once its session ID becomes available.
+
 After connecting to a notebook, this Python sample starts echo and stops a worker created by this call.
 
 ```python

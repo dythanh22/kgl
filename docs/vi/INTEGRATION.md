@@ -23,6 +23,12 @@ Nhập URL qua prompt ẩn hoặc truyền qua stdin bằng `kgl connect --proxy
 | Dịch vụ HTTP riêng | Ứng dụng tự khởi động và dừng dịch vụ VM. `kgl forward` giữ mã trạng thái của upstream và nội dung nhị phân trong giới hạn `KGL_REQUEST_BYTES`. `--timeout` đặt thời hạn socket VM, mặc định 90 giây. Lời gọi runtime được thêm 10 giây. Upload, download và dọn tệp có thời hạn riêng. |
 | Phiên GPU | Extra desktop cung cấp `KaggleSessions` và `inspect_sdk` qua `kgl.desktop`. Attach ghi nhận VM có sẵn. Với VM do SDK cấp, giữ operation và session ID đến khi xác nhận đã hủy. |
 
+Kết nối lại cùng endpoint và kernel giữ bản ghi worker. Worker mới lưu cả thư mục quản lý để lệnh stop ở terminal khác vẫn tìm đúng instance. Với bản ghi cũ thiếu thư mục, dùng `KGL_WORKDIR` ban đầu để đối soát. `status --json` che giá trị mọi header tùy chỉnh.
+
+Khi forward trả JSON có `error.code = outcome_unknown`, hãy kiểm tra trạng thái ở dịch vụ trước khi gửi lại POST. Với `--hf-repo`, KGL tra metadata repo để xác minh tên và SHA-256 trước khi dùng GGUF đã gắn. Preset ghim tên và digest hỗ trợ kiểm input offline.
+
+Nếu hủy cấp GPU khi mới có operation, launcher giữ mã theo dõi. Dùng `end-session` để kiểm tra lại và thu hồi VM khi có session ID.
+
 Sau khi kết nối notebook, ví dụ sau khởi động echo và dừng worker nếu chính lượt gọi này tạo nó.
 
 ```python
