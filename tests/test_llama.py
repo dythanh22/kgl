@@ -14,7 +14,6 @@ from unittest.mock import patch
 import urllib.error
 import urllib.request
 
-from kgl.client.model_fetch import vm_operation
 from kgl.cli import main
 from kgl.client.serve_manager import ServeManager
 from kgl.client.infer import infer_chat
@@ -432,9 +431,16 @@ class LlamaToolTests(FakeEnvTest):
         model.write_bytes(b"GGUF")
         checksum = hashlib.sha256(model.read_bytes()).hexdigest()
         (input_dir / "SHA256SUMS").write_text(f"{checksum}  {model.name}\n")
-        result = vm_operation(self.rt, "fetch", {"repo": "repo/name", "quant": "Q4_K_M",
-                                                "directory": str(root / "cache"), "input_root": str(input_dir)},
-                              10, lambda *_: None)
+        other = input_dir / "A-Wrong-Q4_K_M.gguf"
+        other.write_bytes(b"GGUF-other")
+        with (input_dir / "SHA256SUMS").open("a") as sums:
+            sums.write(f"{hashlib.sha256(other.read_bytes()).hexdigest()}  {other.name}\n")
+        metadata = {"sha": "a" * 40, "siblings": [
+            {"rfilename": model.name, "lfs": {"sha256": checksum}}]}
+        with patch.object(llama_tools, "_open", return_value=io.BytesIO(json.dumps(metadata).encode())) as remote:
+            result = llama_tools.fetch("repo/name", "Q4_K_M", root / "cache", input_root=input_dir)
+        remote.assert_called_once()
+        self.assertEqual(result["path"], str(model))
         self.assertEqual(result["source"], "dataset")
         self.assertEqual(result["sha256"], checksum)
 

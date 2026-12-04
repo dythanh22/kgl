@@ -181,23 +181,25 @@ def fetch(repo, quant, directory, revision="main", filename=None, checksum_file=
                 return fields[0].lower()
         raise ValueError(f"no SHA-256 in {checksum_file} for {name}")
 
-    visited = set()
-    for directory_name, children, files in os.walk(input_root, followlinks=True):
-        directory_path = Path(directory_name)
-        real_path = directory_path.resolve()
-        if real_path in visited:
-            children.clear()
-            continue
-        visited.add(real_path)
-        sidecar = directory_path / checksum_file
-        for name in sorted(files):
-            if matches(name) and (expected_hash or sidecar.is_file()):
-                path = directory_path / name
-                expected = expected_hash or checksum(sidecar.read_text(), name)
-                if _hash(path) != expected:
+    def attached(name, digest):
+        visited = set()
+        for dirname, children, files in os.walk(input_root, followlinks=True):
+            real = Path(dirname).resolve()
+            if real in visited:
+                children.clear()
+                continue
+            visited.add(real)
+            if name in files:
+                path = Path(dirname) / name
+                if _hash(path) != digest:
                     return {"error_code": "checksum_mismatch",
-                            "error": f"checksum mismatch for attached file {path.name}"}
-                return {"path": str(path), "source": "dataset", "sha256": expected, "size": path.stat().st_size}
+                            "error": f"checksum mismatch for attached file {name}"}
+                return {"path": str(path), "source": "dataset", "sha256": digest, "size": path.stat().st_size}
+
+    if expected_hash and filename:
+        found = attached(filename, expected_hash)
+        if found:
+            return found
 
     root = Path(directory).expanduser().resolve()
     if root == Path("/kaggle/working") or Path("/kaggle/working") in root.parents:
@@ -231,6 +233,10 @@ def fetch(repo, quant, directory, revision="main", filename=None, checksum_file=
     if expected_hash and expected != expected_hash:
         return {"error_code": "checksum_mismatch",
                 "error": "remote SHA-256 does not match the pinned preset"}
+    if not (expected_hash and filename):
+        found = attached(name, expected)
+        if found:
+            return found
     dest = root / repo / pinned / name
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(".gguf.part")
