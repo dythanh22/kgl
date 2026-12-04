@@ -90,6 +90,7 @@ class Record:
     proxy_owned: bool = False
     checked: float = 0.0
     error_code: str = ""
+    last_completed: str = ""
 
 
 class Launcher:
@@ -263,6 +264,7 @@ class Launcher:
             def phase(name, *, check_cancel=True):
                 nonlocal last_phase
                 if last_phase:
+                    rec.last_completed = last_phase
                     emit(dict(phase=last_phase, outcome="done", error_code=""))
                 last_phase = name
                 if check_cancel and cancel and cancel.is_set():
@@ -334,7 +336,14 @@ class Launcher:
                         rec.operation, rec.session_id = op_name, session_id
                         self.save(rec)
                         if not created_url:
-                            polled_id, created_url = self.kaggle.poll(op_name, cancel=cancel)
+                            def progress(sid, elapsed, checked):
+                                if sid and not rec.session_id:
+                                    rec.session_id = sid
+                                    self.save(rec)
+                                emit(dict(phase="create", outcome="pending", elapsed_s=elapsed,
+                                          session_id=rec.session_id, last_poll_at=checked))
+
+                            polled_id, created_url = self.kaggle.poll(op_name, cancel=cancel, progress=progress)
                             if polled_id and not rec.session_id:
                                 rec.session_id = polled_id
                                 self.save(rec)
@@ -355,6 +364,7 @@ class Launcher:
                             raise LaunchError("Launch cancelled. Cleaning up session.")
                         if last_phase:
                             emit(dict(phase=last_phase, outcome="done", error_code=""))
+                        rec.last_completed = last_phase or rec.last_completed
                         rec.phase = "ready"
                     elif action == "refresh":
                         refreshed = self.app.refresh(session, rec)

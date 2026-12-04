@@ -6,6 +6,7 @@ import getpass
 import json
 import os
 from pathlib import Path
+import shlex
 import signal
 import subprocess
 import sys
@@ -313,7 +314,26 @@ def main():
             cancel=cancel_event,
             expected_run=args.expected_run,
         )
-    print(json.dumps(asdict(record)))
+    payload = asdict(record)
+    if args.action == "status" and record.error_code.startswith("interrupted_"):
+        step = record.error_code.removeprefix("interrupted_")
+        action = None
+        if step in ("end-session", "detach", "stop-worker"):
+            action = step
+        elif record.kernel and record.revision:
+            action = "start"
+        elif record.source == "created" and (record.operation or record.session_id):
+            action = "end-session"
+        elif record.source == "attached":
+            action = "detach"
+        if action and record.run:
+            payload["recovery_command"] = shlex.join([
+                "env", f"KGL_HOME={launcher.home.parent}", sys.executable,
+                str(Path(__file__).resolve()), action, "--expected-run", record.run,
+            ])
+        else:
+            payload["recovery_hint"] = "Check the notebook session in Kaggle before starting again."
+    print(json.dumps(payload))
 
 
 if __name__ == "__main__":

@@ -141,8 +141,11 @@ class KaggleSessions:
         url = str(resp.get("tokenizedJupyterUrl") or resp.get("jupyterUrl") or "") if raw.get("done") else ""
         return op_name, session_id, url
 
-    def poll(self, op_name: str, *, cancel=None, timeout: float | None = None, interval: float = 3.0) -> tuple[int, str]:
-        deadline = None if timeout is None else time.monotonic() + timeout
+    def poll(self, op_name: str, *, cancel=None, timeout: float | None = None, interval: float = 3.0, progress=None) -> tuple[int, str]:
+        started = time.monotonic()
+        next_report = started
+        reported_id = 0
+        deadline = None if timeout is None else started + timeout
         with self._open_client() as client:
             oclient = client.common.operations_client
             while deadline is None or time.monotonic() < deadline:
@@ -161,6 +164,11 @@ class KaggleSessions:
                     if not url:
                         raise KaggleAdapterError("missing_url", "Kaggle started the session without returning a Jupyter URL.")
                     return session_id, url
+                now = time.monotonic()
+                if progress and (now >= next_report or (session_id and session_id != reported_id)):
+                    progress(session_id, int(now - started), time.time())
+                    reported_id = session_id or reported_id
+                    next_report = now + 30
                 delay = interval if deadline is None else min(interval, max(0, deadline - time.monotonic()))
                 if cancel is None:
                     time.sleep(delay)

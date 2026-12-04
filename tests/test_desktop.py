@@ -353,7 +353,11 @@ with Launcher(sys.argv[1], None).lock():
         ops.get_operation.side_effect = lambda req: ready if elapsed >= 420 else pending
         with patch("kgl.desktop.kaggle.time.monotonic", side_effect=lambda: elapsed), \
                 patch("kgl.desktop.kaggle.time.sleep", side_effect=advance):
-            self.assertEqual(sdk.poll(op_name, interval=60), (42, SECRET))
+            progress = Mock()
+            self.assertEqual(sdk.poll(op_name, interval=3, progress=progress), (42, SECRET))
+            reports = [call.args for call in progress.call_args_list]
+            self.assertEqual([(sid, elapsed) for sid, elapsed, _ in reports],
+                             [(42, second) for second in range(0, 420, 30)])
         self.assertEqual(elapsed, 420)
         self.assertTrue(all(call.args[0].name == op_name for call in ops.get_operation.call_args_list))
 
@@ -493,6 +497,22 @@ class QwenLauncherTests(unittest.TestCase):
                 patch.object(launch.proxy, "probe", return_value=(503, {"state": "connection_lost"})):
             out = launcher.execute("refresh")
             self.assertEqual((out.phase, out.error_code), ("unknown", "connection_lost"))
+
+    def test_cli_status_after_interruption(self):
+        import shlex
+        from kgl.desktop import Record
+        with patch.object(sys, "path", [str(EXAMPLE), *sys.path]):
+            import launch
+        launcher = launch.make_launcher(self.home)
+        launcher.save(Record(run="r1", source="created", notebook="a/b", kernel="k",
+                             revision="r", phase="proxy", last_completed="health"))
+        cmd = [sys.executable, str(EXAMPLE / "launch.py")]
+        env = dict(os.environ, KGL_HOME=str(self.home))
+        status = json.loads(subprocess.check_output([*cmd, "status"], env=env))
+        self.assertEqual(status["last_completed"], "health")
+        self.assertEqual(status["error_code"], "interrupted_proxy")
+        self.assertEqual(shlex.split(status["recovery_command"]),
+                         ["env", f"KGL_HOME={self.home}", *cmd, "start", "--expected-run", "r1"])
 
     def test_cli_attach_fake_jupyter_missing_input(self):
         from .fake_jupyter import FakeJupyter
