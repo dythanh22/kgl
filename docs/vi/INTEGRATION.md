@@ -5,7 +5,7 @@
 Cài wheel ứng viên trong môi trường Linux mới rồi chạy lệnh từ ngoài checkout.
 
 ```sh
-python -m pip install --no-index /path/to/kgl-0.2.0rc2-py3-none-any.whl
+python -m pip install --no-index /path/to/kgl-0.2.0rc3-py3-none-any.whl
 kgl --version
 kgl --help
 kgl connect

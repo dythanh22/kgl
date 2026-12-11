@@ -5,7 +5,7 @@ English · [Tiếng Việt](vi/INTEGRATION.md)
 Install the candidate in a fresh Linux environment and run from outside the checkout.
 
 ```sh
-python -m pip install --no-index /path/to/kgl-0.2.0rc2-py3-none-any.whl
+python -m pip install --no-index /path/to/kgl-0.2.0rc3-py3-none-any.whl
 kgl --version
 kgl --help
 kgl connect

@@ -2,6 +2,10 @@
 
 English · [Tiếng Việt](CHANGELOG.vi.md)
 
+## 0.2.0rc3
+
+- The KGL proxy and gateway support multi-turn tool calling for llama workers with the `tools` capability enabled. Verified a `save_book` call and the follow-up tool result on Qwen4 running on Kaggle.
+
 ## 0.2.0rc2
 
 - Reconnecting to the same kernel preserves worker identity. Worker status checks detect mismatched instances, and retrying a lost start response can recover the running process.

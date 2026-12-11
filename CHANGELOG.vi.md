@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · Tiếng Việt
 
+## 0.2.0rc3
+
+- Proxy và gateway KGL hỗ trợ vòng gọi tool qua nhiều lượt cho worker llama bật capability `tools`. Đã kiểm thử gọi `save_book` và gửi kết quả trở lại trên Qwen4 chạy qua Kaggle.
+
 ## 0.2.0rc2
 
 - Kết nối lại cùng kernel giữ danh tính worker. Các lệnh kiểm tra trạng thái phát hiện sai instance. Sau khi mất phản hồi khởi động, lần thử lại có thể tìm đúng tiến trình đang chạy.
