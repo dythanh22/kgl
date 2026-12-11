@@ -63,6 +63,19 @@ class Handler(BaseHTTPRequestHandler):
             fields = ("chat_template_kwargs", "presence_penalty", "repeat_penalty", "response_format",
                       "temperature", "top_p", "top_k", "max_tokens")
             text = json.dumps({key: req[key] for key in fields if key in req})
+        tool_delta = None
+        if prompt == "save the book":
+            name = req["tool_choice"]["function"]["name"]
+            if req["tools"][0]["function"]["name"] == name:
+                call = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": "{}"}}
+                message = {"role": "assistant", "content": None, "tool_calls": [call]}
+                if not req.get("stream"):
+                    self.reply({"choices": [{"message": message, "finish_reason": "tool_calls"}]})
+                    return
+                tool_delta = {"tool_calls": [dict(call, index=0)]}
+                finish, text = "tool_calls", None
+        if req["messages"][-1]["role"] == "tool":
+            text = json.dumps(req["messages"][-2:])
         usage = {"prompt_tokens": 6, "completion_tokens": 2, "total_tokens": 8}
         timings = {"prompt_per_second": 140.0, "predicted_per_second": 17.0}
         if not req.get("stream"):
@@ -90,6 +103,8 @@ class Handler(BaseHTTPRequestHandler):
                 if select.select([self.connection], [], [], 5)[0]:
                     self.connection.recv(1, socket.MSG_PEEK)
                 return
+            if tool_delta:
+                event({"choices": [{"delta": tool_delta}]})
             if text:
                 event({"model": "upstream", "choices": [{"delta": {"content": text}}]})
             event({"choices": [{"delta": {}, "finish_reason": finish}], "timings": timings})
@@ -102,7 +117,9 @@ ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 """
 
 
-class LlamaTests(FakeEnvTest):
+class LlamaFixture(FakeEnvTest):
+    tools_enabled = False
+
     def setUp(self):
         super().setUp()
         root = Path(self.workdir)
@@ -119,7 +136,7 @@ class LlamaTests(FakeEnvTest):
         self.model = str(model)
         self.settings_llama = {"llama_manifest": str(manifest), "ctx": 2048,
                                "settings": {"alias": "qwen-local", "quant": "Q4_K_M",
-                                            "capabilities": {"reasoning": True, "top_k": True, "enable_thinking": True,
+                                            "capabilities": {"tools": self.tools_enabled, "reasoning": True, "top_k": True, "enable_thinking": True,
                                                              "presence_penalty": True, "repeat_penalty": True,
                                                              "response_format": True, "json_schema": True},
                                             "defaults": {"max_tokens": 10, "top_k": 20, "timeout": 10}}}
@@ -148,6 +165,8 @@ class LlamaTests(FakeEnvTest):
             "messages": [{"role": "user", "content": prompt}], "stream": stream,
         }, timeout=10, **kwargs)
 
+
+class LlamaTests(LlamaFixture):
     def test_idempotent_start_stream_and_json(self):
         again = self.manager.start(self.model, "llama", options=self.settings_llama, wait_timeout=10)
         self.assertEqual(again["health"]["instance"], self.health["instance"])
@@ -392,6 +411,49 @@ class LlamaTests(FakeEnvTest):
                         events = list(stream)
                     self.assertEqual(events[0].choices[0].delta.reasoning_content, "thought")
                     self.assertEqual(events[-1].usage.total_tokens, 8)
+            finally:
+                proxy.shutdown()
+                thread.join()
+
+
+class ToolCallingTests(LlamaFixture):
+    tools_enabled = True
+
+    def test_two_turns_through_proxy(self):
+        tool = {"type": "function", "function": {"name": "save_book", "parameters": {"type": "object"}}}
+        messages = [{"role": "user", "content": "save the book"}]
+        with make_proxy_server(self.rt, self.manager.port, self.model, listen_port=0) as proxy:
+            thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+            thread.start()
+
+            def post(**options):
+                payload = dict(model="qwen-local", messages=messages, **options)
+                request = urllib.request.Request(f"http://127.0.0.1:{proxy.server_port}/v1/chat/completions",
+                                                 json.dumps(payload).encode(), {"Content-Type": "application/json"})
+                return urllib.request.urlopen(request, timeout=10)
+
+            try:
+                with post(tools=[tool], tool_choice={"type": "function", "function": {"name": "save_book"}}) as reply:
+                    choice = json.load(reply)["choices"][0]
+                self.assertEqual(choice["finish_reason"], "tool_calls")
+                assistant = choice["message"]
+                call, = assistant["tool_calls"]
+                self.assertEqual(call["function"], {"name": "save_book", "arguments": "{}"})
+                result = {"role": "tool", "tool_call_id": call["id"], "content": "saved"}
+                with post(tools=[tool], tool_choice={"type": "function", "function": {"name": "save_book"}},
+                          stream=True) as reply:
+                    events = [line[6:].strip() for line in reply if line.startswith(b"data: ")]
+                self.assertEqual(events.pop(), b"[DONE]")
+                choices = [choice for event in events for choice in json.loads(event)["choices"]]
+                self.assertIn({"tool_calls": [dict(call, index=0)]}, [c["delta"] for c in choices])
+                self.assertEqual(choices[-1]["finish_reason"], "tool_calls")
+                messages.extend([assistant, result])
+                with post(stream=True) as reply:
+                    chunks = [line[6:].strip() for line in reply if line.startswith(b"data: ")]
+                self.assertEqual(chunks.pop(), b"[DONE]")
+                content = "".join(choice["delta"].get("content", "") for chunk in chunks
+                                  for choice in json.loads(chunk)["choices"])
+                self.assertEqual(json.loads(content), [assistant, result])
             finally:
                 proxy.shutdown()
                 thread.join()

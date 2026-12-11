@@ -55,6 +55,8 @@ finally:
 
 Pass a local JSON path relative to cwd or absolute. A short name resolves to NAME.json in cwd. A v1 preset requires repo, revision, default_quant, files, checksums and checksum_file. The files and checksums maps use quant names as keys. The llama build manifest lives on the VM and provides argv and options. A missing schema selects integer version 1. Unknown schema versions are rejected before start. [Qwen preset](../examples/qwen35b-llama/qwen3.8-35b-a3b.json)
 
+For a llama-server build and model template that support function calling, set `"tools": true` inside the preset’s `capabilities` object and start the worker with that preset. The chat endpoint accepts `tools` and `tool_choice`. Append the returned assistant message with its `tool_calls`, then send each function result as a `tool` message with the matching `tool_call_id` and text content. The calling application executes the functions.
+
 ## Recovery
 
 | Result or code | Outcome and next action |

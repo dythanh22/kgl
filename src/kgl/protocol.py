@@ -119,18 +119,44 @@ def chat_args(req, model_id, capabilities=None):
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages must be a non-empty list")
     normalized = []
+    tools_enabled = (capabilities or {}).get("tools", False)
     for message in messages:
-        if not isinstance(message, dict) or message.get("role") not in ("system", "user", "assistant"):
+        if not isinstance(message, dict):
+            raise ValueError("messages must be objects")
+        role = message.get("role")
+        item = {"role": role}
+        calls = message.get("tool_calls")
+        if role == "tool":
+            if not tools_enabled:
+                raise ValueError("tool messages are unsupported")
+            call_id = message.get("tool_call_id")
+            if not isinstance(call_id, str) or not call_id:
+                raise ValueError("tool messages require a tool_call_id")
+            item["tool_call_id"] = call_id
+        elif role not in ("system", "user", "assistant"):
             raise ValueError("messages must have system, user or assistant roles")
+        if calls is not None:
+            if role != "assistant" or not tools_enabled:
+                raise ValueError("tool_calls are unsupported for this message")
+            if not isinstance(calls, list) or not calls:
+                raise ValueError("tool_calls must be a non-empty array")
+            for call in calls:
+                function = call.get("function") if isinstance(call, dict) else None
+                if (not isinstance(function, dict) or call.get("type") != "function"
+                        or not isinstance(call.get("id"), str) or not call["id"]
+                        or not isinstance(function.get("name"), str) or not function["name"]
+                        or not isinstance(function.get("arguments"), str)):
+                    raise ValueError("tool_calls require an id, function name and string arguments")
+            item["tool_calls"] = calls
         content = message.get("content")
         if isinstance(content, list):
             if not content or any(not isinstance(part, dict) or part.get("type") != "text"
                                   or not isinstance(part.get("text"), str) for part in content):
                 raise ValueError("only text message parts are supported")
             content = "".join(part["text"] for part in content)
-        if not isinstance(content, str):
+        if not isinstance(content, str) and not (calls is not None and content is None):
             raise ValueError("message content must be text")
-        normalized.append({"role": message["role"], "content": content})
+        normalized.append(dict(item, content=content))
     return normalized, maximum, temperature, top_p
 
 
